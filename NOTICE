@@ -2,7 +2,7 @@ Hive
 Copyright 2026 ChefTaco and contributors
 
 This product includes software developed by ChefTaco and contributors
-(https://github.com/ChefTaco/hive).
+(https://github.com/HiveMagnus/Hive).
 
 Includes an adapted Prisma SQLite adapter from Prisma 7.8.0, licensed under Apache-2.0.
 Source: https://github.com/prisma/prisma/tree/7.8.0/packages/adapter-better-sqlite3

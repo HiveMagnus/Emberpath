@@ -1155,7 +1155,7 @@ export function requiresRecentAuthentication(method: string, pathname: string): 
 
 const PASSWORD_RELAY_PATHS = new Set(['/api/auth/login', '/api/auth/reauthenticate']);
 /** Where the retirement of the password endpoints is explained. */
-export const PASSWORD_RELAY_DOCS = 'https://github.com/ChefTaco/Emberpath/blob/main/docs/OATHWEAVE.md#password-sign-in-is-retired';
+export const PASSWORD_RELAY_DOCS = 'https://github.com/HiveMagnus/Emberpath/blob/main/docs/OATHWEAVE.md#password-sign-in-is-retired';
 /** RFC 9745 `Deprecation` (the date it was deprecated) and RFC 8594 `Sunset` for the password endpoints. */
 const PASSWORD_RELAY_DEPRECATED_AT = '@1795651200'; // 2026-11-26T00:00:00Z
 const PASSWORD_RELAY_SUNSET = 'Mon, 31 May 2027 00:00:00 GMT';

@@ -9,7 +9,7 @@ Security fixes are released for the latest `2.x` version.
 Please **do not** report security vulnerabilities through public GitHub issues.
 
 Report them privately through
-[GitHub private vulnerability reporting](https://github.com/ChefTaco/Emberpath/security/advisories/new).
+[GitHub private vulnerability reporting](https://github.com/HiveMagnus/Emberpath/security/advisories/new).
 Please include:
 
 - the affected component (gateway, admin API or CLI) and version or commit

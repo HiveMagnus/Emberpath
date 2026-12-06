@@ -16,13 +16,13 @@
     "observability",
     "self-hosted"
   ],
-  "homepage": "https://github.com/ChefTaco/Emberpath#readme",
+  "homepage": "https://github.com/HiveMagnus/Emberpath#readme",
   "bugs": {
-    "url": "https://github.com/ChefTaco/Emberpath/issues"
+    "url": "https://github.com/HiveMagnus/Emberpath/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ChefTaco/Emberpath.git"
+    "url": "git+https://github.com/HiveMagnus/Emberpath.git"
   },
   "license": "Apache-2.0",
   "author": "ChefTaco",
@@ -304,7 +304,7 @@
       "skills": "^1.1.0"
     },
     "summary": "Harden TLS verification, queue error privacy, operator output and URL handling; add verified npm deployment orchestration.",
-    "notesUrl": "https://github.com/ChefTaco/hive/releases/tag/v1.2.2",
+    "notesUrl": "https://github.com/HiveMagnus/Hive/releases/tag/v1.2.2",
     "breaking": false
   }
 }
