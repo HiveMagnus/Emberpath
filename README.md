@@ -2,7 +2,7 @@
 
 Emberpath is an OpenAI-compatible model gateway with a separate administration API. Clients talk to one endpoint; Emberpath picks an upstream provider, fails over when it is safe to, enforces per-key quotas and records a trace for every request. Inference services stay external: Emberpath routes to them and never installs or manages them.
 
-It is one product in the [Hive:Magnus](https://github.com/ChefTaco/hive) suite, and it also runs on its own. The [Hive installer](https://github.com/ChefTaco/hive#readme) deploys tested combinations of the suite's products.
+It is one product in the [Hive:Magnus](https://github.com/HiveMagnus/Hive) suite, and it also runs on its own. The [Hive installer](https://github.com/HiveMagnus/Hive#readme) deploys tested combinations of the suite's products.
 
 This project was extracted from Hive with its migration history and client protocols intact. `provenance.json` records the source revision and original file hashes.
 
@@ -10,7 +10,7 @@ It is a single Node.js process written in strict TypeScript (Hono, Prisma 7,
 SQLite).
 
 **The UI lives in HiveXUI.** Emberpath has no web UI of its own: the standalone UI is
-retired, and [HiveXUI](https://github.com/ChefTaco/HiveXUI) is the UI for the Hive:Magnus
+retired, and [HiveXUI](https://github.com/HiveMagnus/HiveXUI) is the UI for the Hive:Magnus
 product line. It signs in through Oathweave (see
 [direct browser authorization](docs/OATHWEAVE.md)). The admin listener serves the
 administration API; its old UI paths (`GET /` and any other non-API path) serve a short
@@ -23,10 +23,10 @@ Emberpath is managed through the admin API ([OpenAPI document](docs/openapi.json
 Emberpath 2.x ships only as a container image, `ghcr.io/cheftaco/emberpath`, for
 `linux/amd64` and `linux/arm64`. Each release is tagged with its exact version (for example
 `2.14.1`; there is no `latest` tag), and its
-[GitHub release](https://github.com/ChefTaco/Emberpath/releases) records the image digest.
+[GitHub release](https://github.com/HiveMagnus/Emberpath/releases) records the image digest.
 
 **With the Hive suite.** Emberpath is normally installed by `hive.sh`, the
-[Hive suite controller](https://github.com/ChefTaco/hive#install-the-suite), in both the
+[Hive suite controller](https://github.com/HiveMagnus/Hive#install-the-suite), in both the
 `core` and `full` profiles. The controller pins the image by digest from a signed release
 manifest and writes its configuration, secrets and Oathweave sign-in. The current signed
 suite release names the Emberpath version it pins.
@@ -36,7 +36,7 @@ published on npm. The npm package `@hivemagnus/hive-router` and the image
 `ghcr.io/cheftaco/hive-router` are the legacy Hive Router 1.x line, which predates this
 repository: `npm install` and `npx` resolve `@hivemagnus/hive-router` to 1.2.2, not to
 Emberpath 2.x, and it still bundles the old UI on the admin listener. The
-[Hive README](https://github.com/ChefTaco/hive#the-retired-npm-packages) describes that line.
+[Hive README](https://github.com/HiveMagnus/Hive#the-retired-npm-packages) describes that line.
 
 ### Run the image on its own
 
@@ -44,14 +44,14 @@ The image runs both listeners with TLS (`NODE_ENV=production`) and keeps its dat
 traces in the `/data` volume (`/data/router`). It does not include PAM (`pamtester`), so
 administrators sign in through Oathweave (`HIVE_ROUTER_AUTH_MODE=iam-oidc`). This example
 joins the network of the
-[Oathweave container example](https://github.com/ChefTaco/Oathweave/blob/main/apps/iam-core/README.md#run-the-container-image)
+[Oathweave container example](https://github.com/HiveMagnus/Oathweave/blob/main/apps/iam-core/README.md#run-the-container-image)
 and uses the `hive-router` client secret Oathweave generated on its first start.
 Administrators sign in through HiveXUI with
 [Oathweave browser sign-in](#oathweave-browser-sign-in); Emberpath's own password sign-in
 answers `410 Gone` in this mode unless the deprecated `EMBERPATH_PASSWORD_RELAY=true` is set
 (see [docs/OATHWEAVE.md](docs/OATHWEAVE.md#password-sign-in-is-retired)). Emberpath sends the
 client secret (and, with the relay on, sign-in passwords) to Oathweave, so Oathweave must serve HTTPS here (see
-its [TLS](https://github.com/ChefTaco/Oathweave/blob/main/apps/iam-core/README.md#tls)
+its [TLS](https://github.com/HiveMagnus/Oathweave/blob/main/apps/iam-core/README.md#tls)
 section) with a certificate for the name `oathweave`; plain HTTP is refused, also on a loopback
 address. Put a certificate and key for the listeners in `tls/` as `server.crt` and
 `server.key`, and the CA certificate that signed Oathweave's certificate as `tls/oathweave-ca.crt`,
@@ -106,7 +106,7 @@ source build runs them as `node dist/src/index.js`.
   `@photostructure/sqlite`; supported Linux x64 and arm64 installs need no compiler.
 - For admin sign-in, either Linux with `pamtester` installed
   (`HIVE_ROUTER_AUTH_MODE=os`, the default: operators use their OS password),
-  or a running [Oathweave](https://github.com/ChefTaco/Oathweave)
+  or a running [Oathweave](https://github.com/HiveMagnus/Oathweave)
   (`HIVE_ROUTER_AUTH_MODE=iam-oidc`).
 
 **1. Write an env file**
@@ -1058,14 +1058,14 @@ The evaluation reads credentials from the repository-root `.env` (override with
 ## Managed upgrades
 
 A Hive suite installation upgrades Emberpath with the suite controller (`./hive.sh upgrade`; see
-the [Hive README](https://github.com/ChefTaco/hive#upgrading)). The rest of this paragraph is for
+the [Hive README](https://github.com/HiveMagnus/Hive#upgrading)). The rest of this paragraph is for
 installations enrolled with the retired npm `hive` launcher: use `hive upgrade --dry-run`, then
 `hive upgrade` for the enrolled release bundle. This server's
 `upgrade` and `rollback` commands delegate to the same owner-run launcher. `migrate --plan --json`
 is read-only; migration requires a verified backup. Set `HIVE_AUTO_MIGRATE=true` explicitly for
 startup migrations outside a managed install. Slow or one-way automatic migrations are refused.
 `check --json` reports configuration without initializing state. No upgrade rotates signing keys
-or reseeds existing accounts. See [UPGRADING.md](https://github.com/ChefTaco/hive/blob/v1.2.2/UPGRADING.md)
+or reseeds existing accounts. See [UPGRADING.md](https://github.com/HiveMagnus/Hive/blob/v1.2.2/UPGRADING.md)
 for adoption, compatibility, recovery, update notices and container controls.
 
 ## Browser administration contracts

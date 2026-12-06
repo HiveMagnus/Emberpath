@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "repository": "https://github.com/ChefTaco/hive",
+  "repository": "https://github.com/HiveMagnus/Hive",
   "revision": "78fb6cced1aade79b4c55160754f4d6466bf8891",
   "source": "services/hive-router",
   "files": [
