@@ -1,7 +1,8 @@
 /**
  * Oathweave bearer access to the admin API, through the suite's shared verifier.
  *
- * Emberpath accepts people only (user tokens with audience `emberpath`), confirms the
+ * Emberpath accepts people only (user tokens with audience `emberpath`, or OATHWEAVE_AUDIENCE when
+ * set), confirms the
  * identity session online on every request, and maps each identity to an existing admin
  * account through an explicit link in EMBERPATH_OATHWEAVE_IDENTITIES_JSON.
  */
@@ -12,6 +13,7 @@ import {
   type OathweaveIdentityLink,
   type OathweaveVerifierOptions,
 } from '@hivemagnus/hive-common/oathweave';
+import { oathweaveAudience } from './oathweave-audience.js';
 
 export interface OathweaveOptions {
   issuer: string;
@@ -77,7 +79,7 @@ export function configuredOathweaveVerifier(): OathweaveVerify | undefined {
       issuer: process.env.OATHWEAVE_ISSUER,
       jwksUrl: process.env.OATHWEAVE_JWKS_URL,
       userinfoUrl: process.env.OATHWEAVE_USERINFO_URL,
-      audience: 'emberpath',
+      audience: oathweaveAudience(process.env.OATHWEAVE_AUDIENCE),
     });
   }
   return verifier;

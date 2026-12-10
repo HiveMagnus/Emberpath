@@ -210,6 +210,49 @@ describe('configuration errors', () => {
   });
 });
 
+describe('suite v4 settings: OATHWEAVE_AUDIENCE and EMBERPATH_IAM_BRIDGE', () => {
+  it('default to today\'s behaviour when unset', () => {
+    const env = parseEnv({ HIVE_ROUTER_SECRET: secret });
+    expect(env.OATHWEAVE_AUDIENCE).toBe('emberpath');
+    expect(env.EMBERPATH_IAM_BRIDGE).toBe('legacy');
+    expect(parseEnv({ HIVE_ROUTER_SECRET: secret, OATHWEAVE_AUDIENCE: '  ' }).OATHWEAVE_AUDIENCE).toBe('emberpath');
+  });
+
+  it('accept one audience, product-wide or per server', () => {
+    expect(parseEnv({ HIVE_ROUTER_SECRET: secret, OATHWEAVE_AUDIENCE: 'emberpath@lab-agents-1' }).OATHWEAVE_AUDIENCE).toBe('emberpath@lab-agents-1');
+    const longest = `emberpath@${'a'.repeat(48)}`;
+    expect(parseEnv({ HIVE_ROUTER_SECRET: secret, OATHWEAVE_AUDIENCE: longest }).OATHWEAVE_AUDIENCE).toBe(longest);
+    // Another product's audience would make Emberpath accept that product's tokens.
+    const otherProducts = ['hivemem', 'oathweave', 'hive-registry', 'hive-router', 'hiveskills@lab-1', 'hivemem@lab-agents-1', 'emberpath-x', 'xemberpath'];
+    const malformed = ['emberpath hivemem', 'emberpath,hivemem', 'Emberpath', 'https://emberpath.example.com', 'emberpath@', 'emberpath@a--b', 'emberpath@srv-', 'emberpath@1srv', 'emberpath@a@b', `emberpath@${'a'.repeat(49)}`];
+    for (const value of [...otherProducts, ...malformed]) {
+      const { env, problems } = inspectEnv({ HIVE_ROUTER_SECRET: secret, OATHWEAVE_AUDIENCE: value });
+      expect(env, value).toBeNull();
+      expect(problems.map((problem) => problem.variable), value).toEqual(['OATHWEAVE_AUDIENCE']);
+      expect(problems[0]?.message).toMatch(/^OATHWEAVE_AUDIENCE must be emberpath or emberpath@<serverId>/u);
+    }
+  });
+
+  it('accept only legacy or off for the bridge', () => {
+    expect(parseEnv({ HIVE_ROUTER_SECRET: secret, EMBERPATH_IAM_BRIDGE: 'off' }).EMBERPATH_IAM_BRIDGE).toBe('off');
+    const { problems } = inspectEnv({ HIVE_ROUTER_SECRET: secret, EMBERPATH_IAM_BRIDGE: 'none' });
+    expect(problems.map((problem) => problem.variable)).toEqual(['EMBERPATH_IAM_BRIDGE']);
+  });
+
+  it('refuse iam-oidc sign-in and the Router client secret with the bridge off', () => {
+    const iamOidc = { HIVE_ROUTER_SECRET: secret, HIVE_ROUTER_AUTH_MODE: 'iam-oidc', HIVE_IAM_INTERNAL_URL: 'https://oathweave:4200', HIVE_ROUTER_IAM_CLIENT_SECRET: 'fake-iam-client-secret-0123456789abcdef' };
+    expect(inspectEnv(iamOidc).problems).toEqual([]);
+    expect(inspectEnv({ ...iamOidc, EMBERPATH_IAM_BRIDGE: 'legacy' }).problems).toEqual([]);
+    const off = inspectEnv({ ...iamOidc, EMBERPATH_IAM_BRIDGE: 'off' });
+    expect(off.env).toBeNull();
+    expect(off.problems.map((problem) => problem.variable)).toEqual(['HIVE_ROUTER_AUTH_MODE', 'HIVE_ROUTER_IAM_CLIENT_SECRET']);
+    expect(off.problems[1]?.message).not.toContain('fake-iam-client-secret');
+    const secretOnly = inspectEnv({ HIVE_ROUTER_SECRET: secret, HIVE_IAM_INTERNAL_URL: 'https://oathweave:4200', HIVE_ROUTER_IAM_CLIENT_SECRET: 'fake-iam-client-secret-0123456789abcdef', EMBERPATH_IAM_BRIDGE: 'off' });
+    expect(secretOnly.problems.map((problem) => problem.variable)).toEqual(['HIVE_ROUTER_IAM_CLIENT_SECRET']);
+    expect(inspectEnv({ HIVE_ROUTER_SECRET: secret, EMBERPATH_IAM_BRIDGE: 'off' }).problems).toEqual([]);
+  });
+});
+
 describe('env-schema document', () => {
   it('describes the service for launchers', () => {
     const document = buildEnvSchemaDocument();
