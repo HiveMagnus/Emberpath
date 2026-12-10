@@ -23,6 +23,14 @@ describe('EMBERPATH_IAM_BRIDGE=legacy', () => {
     expect(harness.oathweaveCalls()).toContain('PATCH /api/v1/service-accounts/sa-1');
   });
 
+  it('still probes Oathweave for the status page', async () => {
+    const { buildHiveStatus } = await import('../../src/admin/app.js');
+    const { loadEnv } = await import('../../src/config/env.js');
+    const status = await buildHiveStatus(loadEnv());
+    expect(status.apps.map((app) => app.key)).toContain('iam');
+    expect(harness.oathweaveCalls()).toContain('GET /api/v1/health/ready');
+  });
+
   it('lists actors with Oathweave data', async () => {
     const app = await harness.app();
     expect((await app.request('/api/hive/actors', { headers: { cookie: harness.cookie() } })).status).toBe(200);

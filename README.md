@@ -420,7 +420,7 @@ These settings keep their Hive IAM names. For HiveXUI single sign-on see
 
 | Variable | Default | Description |
 |---|---|---|
-| `EMBERPATH_IAM_BRIDGE` | `legacy` | `legacy`: Emberpath bridges into Oathweave's admin API as described below. `off`: no call to Oathweave's admin API at all; the `/api/iam/*` proxy and actor onboarding, rotation and disable answer `410` `IAM_BRIDGE_DISABLED`, the operator token exchange and password relay are off, and `HIVE_ROUTER_AUTH_MODE=iam-oidc` or a set `HIVE_ROUTER_IAM_CLIENT_SECRET` stops the start. A suite v4 Agent server uses `off`. See [docs/OATHWEAVE.md](docs/OATHWEAVE.md#turning-the-oathweave-bridge-off). |
+| `EMBERPATH_IAM_BRIDGE` | `legacy` | `legacy`: Emberpath bridges into Oathweave's admin API as described below. `off`: no call to Oathweave's admin API at all; the `/api/iam/*` proxy, actor onboarding and actor rotation answer `410` `IAM_BRIDGE_DISABLED`, actor disable still contains the router key and HiveMem agent and reports the Oathweave step as skipped, the operator token exchange, password relay and status-page Oathweave probe are off, and `HIVE_ROUTER_AUTH_MODE=iam-oidc` or a set `HIVE_ROUTER_IAM_CLIENT_SECRET` stops the start. A suite v4 Agent server uses `off`. See [docs/OATHWEAVE.md](docs/OATHWEAVE.md#turning-the-oathweave-bridge-off). |
 | `HIVE_IAM_INTERNAL_URL` | `http://127.0.0.1:4200` | IAM base URL as Emberpath reaches it. With `HIVE_ROUTER_IAM_CLIENT_SECRET` set it must be HTTPS (plain HTTP is refused, also on a loopback address); otherwise startup stops. Its `/api/v1/oauth/jwks` is the security exporter's key set unless `OATHWEAVE_JWKS_URL` is set. |
 | `HIVE_IAM_PUBLIC_URL` | `PUBLIC_ADMIN_URL/iam` | IAM URL shown to users. |
 | `HIVE_ROUTER_IAM_CLIENT_ID` | `hive-router` | OAuth client Emberpath uses. |
@@ -458,7 +458,7 @@ browser-issuer tokens. The suite controller sets these; see
 | Variable | Default | Description |
 |---|---|---|
 | `OATHWEAVE_ISSUER` / `OATHWEAVE_JWKS_URL` / `OATHWEAVE_USERINFO_URL` | | Oathweave browser issuer and its HTTPS JWKS and userinfo endpoints. Set all three or none. The security exporter accepts `OATHWEAVE_ISSUER` and reads its keys from `OATHWEAVE_JWKS_URL` too. |
-| `OATHWEAVE_AUDIENCE` | `emberpath` | The one audience accepted on these tokens. A suite v4 Agent server sets `emberpath@<serverId>`. One audience only, a product name or `<product>@<serverId>`; anything else stops the start. Security exporter tokens keep `HIVE_ROUTER_IAM_AUDIENCE`. See [docs/OATHWEAVE.md](docs/OATHWEAVE.md#token-audience). |
+| `OATHWEAVE_AUDIENCE` | `emberpath` | The one audience accepted on these tokens. A suite v4 Agent server sets `emberpath@<serverId>`. Only `emberpath` or `emberpath@<serverId>`; anything else, including another product's audience, stops the start. Security exporter tokens keep `HIVE_ROUTER_IAM_AUDIENCE`. See [docs/OATHWEAVE.md](docs/OATHWEAVE.md#token-audience). |
 | `OATHWEAVE_NATIVE_ISSUERS` | | Comma-separated native issuer names (Oathweave's `JWT_ISSUER`, such as `hive-iam`) accepted on security exporter tokens, which Oathweave signs with its native issuer. Unset, the legacy `HIVE_ROUTER_IAM_ISSUER` (default `hive-iam`) is used. |
 | `EMBERPATH_OATHWEAVE_IDENTITIES_JSON` | | Explicit issuer/subject links to existing admin accounts. Unlinked subjects are denied. |
 | `EMBERPATH_INITIAL_ADMIN_IDENTITIES_JSON` | | Fresh suite installs only: preallocated admin account IDs (see [Fresh suite initialization](#fresh-suite-initialization)). |

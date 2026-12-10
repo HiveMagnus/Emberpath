@@ -17,9 +17,9 @@ authentication remain available.
 The admin API accepts one exact audience on Oathweave user tokens: `emberpath` by default.
 `OATHWEAVE_AUDIENCE` changes it. A suite v4 Agent server sets the per-server form
 `emberpath@<serverId>` (for example `emberpath@lab-agents-1`), so a token issued for another
-server's Emberpath is refused. The value is one audience only: a lowercase product name, or a
-product name, `@` and a server ID (lowercase letters, digits and single dashes, at most 48
-characters). Several audiences, spaces or a URL stop the start. Unset or blank keeps
+server's Emberpath is refused. The value is `emberpath` or `emberpath@<serverId>`, where the server ID is lowercase letters,
+digits and single dashes (at most 48 characters, starting with a letter, not ending in a dash).
+Another product's audience, several audiences, spaces or a URL stop the start. Unset or blank keeps
 `emberpath`, and nothing else changes. Security exporter tokens are checked against
 `HIVE_ROUTER_IAM_AUDIENCE`, which is unchanged.
 
@@ -181,11 +181,16 @@ userinfo, token), its own Registry record and its host agent's Magnus link. With
 - `/api/iam/*` answers `410 Gone` with
   `{"error": "IAM_BRIDGE_DISABLED", "message": ..., "docs": ...}` for every method. HiveXUI talks
   to Oathweave directly, so no UI needs the proxy.
-- Actor onboarding, rotation and disable (`POST /api/hive/actors`,
-  `POST /api/hive/actors/{id}/rotate`, `POST /api/hive/actors/{id}/disable`), which create and
-  change Oathweave service accounts, answer the same `410`. Agents on a v4 Agent server are
-  created from Magnus (New Agent). Client keys are still managed under `/api/client-keys`.
-- The actor inventory and the incident timeline are served without Oathweave data.
+- Actor onboarding and rotation (`POST /api/hive/actors`, `POST /api/hive/actors/{id}/rotate`),
+  which create and rotate Oathweave service accounts, answer the same `410`. Agents on a v4 Agent
+  server are created from Magnus (New Agent). Client keys are still managed under
+  `/api/client-keys`.
+- Actor disable (`POST /api/hive/actors/{id}/disable`) still contains the actor: it disables its
+  router client key, deactivates its HiveMem agent and marks the enrollment contained. The
+  Oathweave step is not sent; it is listed with `"skipped": "IAM_BRIDGE_DISABLED"`, and the
+  answer says to deactivate the Oathweave identity on the Ops server (HiveXUI).
+- The actor inventory and the incident timeline are served without Oathweave data, and the
+  status page neither probes nor lists Oathweave.
 - No operator token is exchanged and no password is relayed: `HIVE_ROUTER_AUTH_MODE=iam-oidc`
   stops the start, and so does a set `HIVE_ROUTER_IAM_CLIENT_SECRET`, because with the bridge
   off Emberpath holds no Oathweave admin client. Remove the secret, and in Oathweave disable the

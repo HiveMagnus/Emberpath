@@ -34,11 +34,36 @@ describe('EMBERPATH_IAM_BRIDGE=off', () => {
     expect((await app.request('/api/iam/users')).status).toBe(401);
   });
 
-  it('refuses the actor lifecycle that creates and changes Oathweave service accounts', async () => {
+  it('refuses actor onboarding and rotation, which need Oathweave service accounts', async () => {
     const app = await harness.app();
     await expectBridgeDisabled(await app.request('/api/hive/actors', json(harness.cookie(), actorEnrollment)));
-    await expectBridgeDisabled(await app.request('/api/hive/actors/agent-1/disable', json(harness.cookie(), {})));
     await expectBridgeDisabled(await app.request('/api/hive/actors/agent-1/rotate', json(harness.cookie(), {})));
+    expect(harness.oathweaveCalls()).toEqual([]);
+  });
+
+  it('still contains an actor on disable: router key off, HiveMem agent deactivated, Oathweave step skipped', async () => {
+    await harness.enrollActor('agent-3');
+    const app = await harness.app();
+    const response = await app.request('/api/hive/actors/agent-3/disable', json(harness.cookie(), {}));
+    expect(response.status).toBe(200);
+    const body = await response.json() as { ok: boolean; steps: Array<Record<string, unknown>>; remediation: string | null };
+    expect(body.ok).toBe(true);
+    expect(body.steps).toEqual(expect.arrayContaining([
+      expect.objectContaining({ service: 'iam', action: 'service-account.disable', resourceId: 'sa-agent-3', ok: false, skipped: 'IAM_BRIDGE_DISABLED', status: 410 }),
+      expect.objectContaining({ service: 'router', action: 'client-key.disable', ok: true }),
+      expect.objectContaining({ service: 'memory', action: 'agent.disable', ok: true }),
+    ]));
+    expect(body.remediation).toMatch(/deactivate it in Oathweave on the Ops server/u);
+    expect(await harness.actorState('agent-3')).toEqual({ enrollmentStatus: 'contained', keyEnabled: false });
+    expect(harness.hiveMemCalls()).toContain('PATCH /v1/agents/agent-3');
+    expect(harness.oathweaveCalls()).toEqual([]);
+  });
+
+  it('leaves Oathweave out of the status page', async () => {
+    const { buildHiveStatus } = await import('../../src/admin/app.js');
+    const { loadEnv } = await import('../../src/config/env.js');
+    const status = await buildHiveStatus(loadEnv());
+    expect(status.apps.map((app) => app.key)).not.toContain('iam');
     expect(harness.oathweaveCalls()).toEqual([]);
   });
 

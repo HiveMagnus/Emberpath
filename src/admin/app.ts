@@ -843,6 +843,8 @@ export async function buildHiveStatus(env: ReturnType<typeof loadEnv>, requestId
     },
   };
 
+  // With the bridge off Oathweave runs on the Ops server: it is not probed from here or listed.
+  const bridgeOff = iamBridgeOff(env);
   const [memoryStatus, iamStatus] = await Promise.all([
     probeHiveService(
       'memory',
@@ -855,7 +857,7 @@ export async function buildHiveStatus(env: ReturnType<typeof loadEnv>, requestId
       env.HIVE_STATUS_ALLOW_INSECURE_TLS,
       requestId,
     ),
-    probeHiveService(
+    bridgeOff ? Promise.resolve(null) : probeHiveService(
       'iam',
       'Hive IAM',
       'identity, OAuth clients, roles, and Linux account mapping',
@@ -868,12 +870,12 @@ export async function buildHiveStatus(env: ReturnType<typeof loadEnv>, requestId
     ),
   ]);
 
-  const skew = compatibilityWarnings({ iam: typeof iamStatus.details?.version === 'string' ? iamStatus.details.version : undefined, memory: typeof memoryStatus.details?.version === 'string' ? memoryStatus.details.version : undefined, router:metadata(releasePackageRoot).version }, ownRelease(releasePackageRoot));
+  const skew = compatibilityWarnings({ iam: typeof iamStatus?.details?.version === 'string' ? iamStatus.details.version : undefined, memory: typeof memoryStatus.details?.version === 'string' ? memoryStatus.details.version : undefined, router:metadata(releasePackageRoot).version }, ownRelease(releasePackageRoot));
   for (const message of skew.filter(message => !message.startsWith('skills:'))) routerStatus.checks.push({ name:'version-compatibility',status:'warn',message });
   return {
     generatedAt: new Date().toISOString(),
     uiUrl: env.HIVE_UI_PUBLIC_URL,
-    apps: [iamStatus, memoryStatus, routerStatus],
+    apps: iamStatus ? [iamStatus, memoryStatus, routerStatus] : [memoryStatus, routerStatus],
   };
 }
 
@@ -1174,7 +1176,7 @@ function iamBridgeRefusal(context: Context<{ Variables: AppVariables }>): Respon
   }, 410);
 }
 
-/** Route guard for the actor lifecycle, which creates and changes Oathweave service accounts. */
+/** Route guard for actor onboarding and rotation, which need Oathweave service accounts. */
 async function requireIamBridge(context: AdminContext, next: Next): Promise<Response | void> {
   if (iamBridgeOff()) return iamBridgeRefusal(context);
   await next();
@@ -1739,6 +1741,8 @@ async function rotateClientKey(id: string): Promise<{ safeKey: Omit<ClientApiKey
 }
 
 async function runActorLifecycle(context: AdminContext, action: 'rotate' | 'disable'): Promise<Response> {
+  // Rotation needs Oathweave (its route is refused with the bridge off); disable contains locally.
+  const bridgeOff = iamBridgeOff();
   const user = context.get('adminUser')!;
   const requestId = context.get('requestId');
   const actorId = getParamId(context);
@@ -1777,6 +1781,13 @@ async function runActorLifecycle(context: AdminContext, action: 'rotate' | 'disa
       });
       for (const target of targets) {
         if (run.steps[target.key]?.ok) continue;
+        // With the bridge off the Oathweave steps are recorded as skipped, never sent; the router
+        // key and HiveMem steps still run, so an actor can be contained without Oathweave.
+        if (target.service === 'iam' && bridgeOff) {
+          run.steps[target.key] = { service: target.service, action: target.action, resourceId: target.id, status: 410, ok: false, skipped: 'IAM_BRIDGE_DISABLED', attempts: run.steps[target.key]?.attempts ?? 0 };
+          await checkpoint();
+          continue;
+        }
         const step: ActorStep = { service: target.service, action: target.action, resourceId: target.id, status: 503, ok: false, attempts: (run.steps[target.key]?.attempts ?? 0) + 1 };
         run.steps[target.key] = step;
         // Persist intent before contacting the service. A lost remote response may
@@ -1819,15 +1830,17 @@ async function runActorLifecycle(context: AdminContext, action: 'rotate' | 'disa
         if (!step.ok && target.key === 'routerClientKeyId') delete run.secrets.routerApiKey;
         await checkpoint();
       }
-      run.operation.status = targets.every((target) => run.steps[target.key]?.ok) ? 'completed' : 'partial';
+      run.operation.status = targets.every((target) => run.steps[target.key]?.ok || run.steps[target.key]?.skipped) ? 'completed' : 'partial';
       await checkpoint();
     } finally { await actorJournalWrite(() => journal.release(run.lease!)); }
   }
   const steps = Object.values(run.steps);
   const ok = ['completed', 'acknowledged'].includes(run.operation.status);
+  const skipped = steps.some((step) => step.skipped);
   await recordAuditEvent({ actorType: 'admin-user', adminUserId: user.id, action: 'hive-actor.' + action, entityType: 'hive-actor', entityId: actorId, metadata: { operationId: run.operation.id, identifiers, steps } });
   return context.json({ ok, actorId, action, operationId: run.operation.id, identifiers, secrets: run.secrets, steps, receiptExpiresAt: run.operation.receiptExpiresAt ? new Date(run.operation.receiptExpiresAt).toISOString() : null,
-    remediation: ok ? null : 'Retry this operation ID to resume failed steps. Disable explicitly contains partial resources without deleting their records.' }, ok ? 200 : 207);
+    remediation: !ok ? 'Retry this operation ID to resume failed steps. Disable explicitly contains partial resources without deleting their records.'
+      : skipped ? 'The Oathweave identity was not changed (EMBERPATH_IAM_BRIDGE=off): deactivate it in Oathweave on the Ops server (HiveXUI).' : null }, ok ? 200 : 207);
 }
 
 async function listHiveIncidents(requestId: string): Promise<Response> {
@@ -2108,7 +2121,7 @@ export function createAdminApp(dependencies: AdminAppDependencies = {}): Hono<{ 
     await actorJournalWrite(() => actorJournal().acknowledge(z.guid().parse(context.req.param('operationId')), context.get('adminUser')!.id));
     return context.json({ ok: true });
   });
-  app.post('/api/hive/actors/:id/disable', requireAdminAuth, requireIamBridge, disableActor);
+  app.post('/api/hive/actors/:id/disable', requireAdminAuth, disableActor);
   app.post('/api/hive/actors/:id/rotate', requireAdminAuth, requireIamBridge, rotateActor);
   app.get('/api/hive/incidents', requireAdminAuth, async (context) => listHiveIncidents(context.get('requestId')));
   app.get('/api/memory/dashboard-data', requireAdminAuth, async (context) => buildMemoryConsoleData(context.get('requestId')));

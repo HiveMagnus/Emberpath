@@ -10,6 +10,8 @@ export interface ActorStep {
   ok: boolean;
   resourceId: string;
   attempts: number;
+  /** Not attempted: an Oathweave step while EMBERPATH_IAM_BRIDGE=off. */
+  skipped?: 'IAM_BRIDGE_DISABLED';
 }
 export interface ActorOperation {
   id: string;

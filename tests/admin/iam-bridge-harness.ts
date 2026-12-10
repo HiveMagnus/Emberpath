@@ -14,7 +14,12 @@ import { SignJWT } from 'jose';
 export interface BridgeHarness {
   /** Requests that reached the fake Oathweave admin API (`/api/v1/…`), token requests included. */
   oathweaveCalls: () => string[];
+  /** Requests that reached the fake HiveMem (`/v1/…`). */
+  hiveMemCalls: () => string[];
   reset: () => void;
+  /** Adds an enrolled actor with an Oathweave service account, a router client key and a HiveMem agent. */
+  enrollActor: (actorId: string) => Promise<void>;
+  actorState: (actorId: string) => Promise<{ enrollmentStatus: string | undefined; keyEnabled: boolean | undefined }>;
   app: () => Promise<{ request: (path: string, init?: RequestInit) => Response | Promise<Response> }>;
   cookie: () => string;
   close: () => Promise<void>;
@@ -66,7 +71,16 @@ export async function startBridgeHarness(bridge: 'legacy' | 'off' | undefined): 
 
   return {
     oathweaveCalls: () => seen.filter((entry) => entry.url.startsWith('/api/v1/')).map((entry) => `${entry.method} ${entry.url}`),
+    hiveMemCalls: () => seen.filter((entry) => entry.url.startsWith('/v1/')).map((entry) => `${entry.method} ${entry.url}`),
     reset: () => { seen.length = 0; },
+    enrollActor: async (actorId) => {
+      await prisma.clientApiKey.create({ data: { id: `actor-key-${actorId}`, name: actorId, keyPrefix: 'sk-fake0', keyHash: 'obviously-fake-key-hash', metadataJson: JSON.stringify({ actorId }) } });
+      await prisma.actorEnrollment.create({ data: { actorId, ownerId: user.id, requestHash: 'synthetic', requestJson: '{}', iamId: `sa-${actorId}`, routerKeyId: `actor-key-${actorId}`, memoryId: actorId, status: 'completed' } });
+    },
+    actorState: async (actorId) => ({
+      enrollmentStatus: (await prisma.actorEnrollment.findUnique({ where: { actorId } }))?.status,
+      keyEnabled: (await prisma.clientApiKey.findUnique({ where: { id: `actor-key-${actorId}` } }))?.enabled,
+    }),
     app: async () => createAdminApp(),
     cookie: () => cookie,
     close: async () => {

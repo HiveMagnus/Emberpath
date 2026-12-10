@@ -220,11 +220,16 @@ describe('suite v4 settings: OATHWEAVE_AUDIENCE and EMBERPATH_IAM_BRIDGE', () =>
 
   it('accept one audience, product-wide or per server', () => {
     expect(parseEnv({ HIVE_ROUTER_SECRET: secret, OATHWEAVE_AUDIENCE: 'emberpath@lab-agents-1' }).OATHWEAVE_AUDIENCE).toBe('emberpath@lab-agents-1');
-    for (const value of ['emberpath hivemem', 'emberpath,hivemem', 'Emberpath', 'https://emberpath.example.com', 'emberpath@', 'emberpath@a--b', 'emberpath@srv-']) {
+    const longest = `emberpath@${'a'.repeat(48)}`;
+    expect(parseEnv({ HIVE_ROUTER_SECRET: secret, OATHWEAVE_AUDIENCE: longest }).OATHWEAVE_AUDIENCE).toBe(longest);
+    // Another product's audience would make Emberpath accept that product's tokens.
+    const otherProducts = ['hivemem', 'oathweave', 'hive-registry', 'hive-router', 'hiveskills@lab-1', 'hivemem@lab-agents-1', 'emberpath-x', 'xemberpath'];
+    const malformed = ['emberpath hivemem', 'emberpath,hivemem', 'Emberpath', 'https://emberpath.example.com', 'emberpath@', 'emberpath@a--b', 'emberpath@srv-', 'emberpath@1srv', 'emberpath@a@b', `emberpath@${'a'.repeat(49)}`];
+    for (const value of [...otherProducts, ...malformed]) {
       const { env, problems } = inspectEnv({ HIVE_ROUTER_SECRET: secret, OATHWEAVE_AUDIENCE: value });
       expect(env, value).toBeNull();
       expect(problems.map((problem) => problem.variable), value).toEqual(['OATHWEAVE_AUDIENCE']);
-      expect(problems[0]?.message).toMatch(/^OATHWEAVE_AUDIENCE must be one audience/u);
+      expect(problems[0]?.message).toMatch(/^OATHWEAVE_AUDIENCE must be emberpath or emberpath@<serverId>/u);
     }
   });
 
