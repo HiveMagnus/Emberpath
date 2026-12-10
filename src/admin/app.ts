@@ -314,7 +314,7 @@ function iamProxyToken(): OathweaveServiceToken | null {
   if (iamProxyTokenState?.env !== env) {
     iamProxyTokenState = {
       env,
-      token: env.HIVE_ROUTER_IAM_CLIENT_SECRET
+      token: env.HIVE_ROUTER_IAM_CLIENT_SECRET && !iamBridgeOff(env)
         ? createOathweaveServiceToken({
             tokenUrl: oathweaveTokenUrl(env.HIVE_IAM_INTERNAL_URL),
             clientId: env.HIVE_ROUTER_IAM_CLIENT_ID,
@@ -486,6 +486,8 @@ async function iamCredential(caller: IamCaller): Promise<IamCredential> {
  */
 async function requestIamServiceJson(path: string, requestId: string, body?: unknown, method?: string, caller: IamCaller = EMBERPATH_ITSELF): Promise<ServiceJsonResult | null> {
   const env = loadEnv();
+  // With the bridge off nothing reaches Oathweave's admin API: reads come back empty, writes are refused earlier.
+  if (iamBridgeOff(env)) return null;
   const targetUrl = new URL(`api/v1/${path.replace(/^\/+/, '')}`, trimSlash(env.HIVE_IAM_INTERNAL_URL) + '/');
   for (let attempt = 0; ; attempt += 1) {
     const credential = await iamCredential(caller);
@@ -666,6 +668,7 @@ function readProxyBody(response: IncomingMessage, maxBytes = 2 * 1024 * 1024): P
 
 async function proxyIamRequest(context: Context<{ Variables: AppVariables }>): Promise<Response> {
   const env = loadEnv();
+  if (iamBridgeOff(env)) return iamBridgeRefusal(context);
   const incomingUrl = new URL(context.req.url);
   const normalizedPath = normalizeAdminPath(rawRequestPathname(context.req.url));
   if (normalizedPath === null) return context.json({ error: "Invalid request path" }, 400);
@@ -1151,6 +1154,30 @@ export function requiresRecentAuthentication(method: string, pathname: string): 
   if (['GET', 'HEAD', 'OPTIONS'].includes(method.toUpperCase())) return false;
   if (STEP_UP_EXEMPT_PATHS.has(pathname.replace(/\/$/, ''))) return false;
   return STEP_UP_PATH_PREFIXES.some(prefix => pathname.startsWith(prefix));
+}
+
+/** Where EMBERPATH_IAM_BRIDGE is explained. */
+export const IAM_BRIDGE_DOCS = 'https://github.com/HiveMagnus/Emberpath/blob/main/docs/OATHWEAVE.md#turning-the-oathweave-bridge-off';
+
+/** True when EMBERPATH_IAM_BRIDGE=off: Emberpath makes no call to Oathweave's admin API. */
+function iamBridgeOff(env: Env = loadEnv()): boolean {
+  return env.EMBERPATH_IAM_BRIDGE === 'off';
+}
+
+/** The answer of a route that needs the Oathweave bridge while EMBERPATH_IAM_BRIDGE=off. Nothing is sent to Oathweave. */
+function iamBridgeRefusal(context: Context<{ Variables: AppVariables }>): Response {
+  context.header('Cache-Control', 'no-store');
+  return context.json({
+    error: 'IAM_BRIDGE_DISABLED',
+    message: 'This Emberpath has no Oathweave bridge (EMBERPATH_IAM_BRIDGE=off). Manage identities in Oathweave (HiveXUI) and create agents from Magnus.',
+    docs: IAM_BRIDGE_DOCS,
+  }, 410);
+}
+
+/** Route guard for the actor lifecycle, which creates and changes Oathweave service accounts. */
+async function requireIamBridge(context: AdminContext, next: Next): Promise<Response | void> {
+  if (iamBridgeOff()) return iamBridgeRefusal(context);
+  await next();
 }
 
 const PASSWORD_RELAY_PATHS = new Set(['/api/auth/login', '/api/auth/reauthenticate']);
@@ -2075,14 +2102,14 @@ export function createAdminApp(dependencies: AdminAppDependencies = {}): Hono<{ 
     } catch { return context.json({ configured: true, ready: false, error: 'Skills registry is unavailable', sampledAt: new Date().toISOString() }, 503); }
   });
   app.get('/api/hive/actors', requireAdminAuth, async (context) => listHiveActors(context.get('requestId')));
-  app.post('/api/hive/actors', requireAdminAuth, createActor);
+  app.post('/api/hive/actors', requireAdminAuth, requireIamBridge, createActor);
   app.delete('/api/hive/actors/:id/receipt', requireAdminAuth, async (context) => { await prisma.actorEnrollment.updateMany({ where: { actorId: getParamId(context), ownerId: context.get('adminUser')!.id }, data: { encryptedSecrets: null, receiptExpiresAt: null } }); return context.json({ ok: true }); });
   app.delete('/api/hive/actors/:id/operations/:operationId/receipt', requireAdminAuth, async (context) => {
     await actorJournalWrite(() => actorJournal().acknowledge(z.guid().parse(context.req.param('operationId')), context.get('adminUser')!.id));
     return context.json({ ok: true });
   });
-  app.post('/api/hive/actors/:id/disable', requireAdminAuth, disableActor);
-  app.post('/api/hive/actors/:id/rotate', requireAdminAuth, rotateActor);
+  app.post('/api/hive/actors/:id/disable', requireAdminAuth, requireIamBridge, disableActor);
+  app.post('/api/hive/actors/:id/rotate', requireAdminAuth, requireIamBridge, rotateActor);
   app.get('/api/hive/incidents', requireAdminAuth, async (context) => listHiveIncidents(context.get('requestId')));
   app.get('/api/memory/dashboard-data', requireAdminAuth, async (context) => buildMemoryConsoleData(context.get('requestId')));
   app.get('/api/memory/search', requireAdminAuth, async (context) => {

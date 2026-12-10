@@ -1,4 +1,5 @@
 import { OATHWEAVE_JWKS_MAX_STALE_MS } from '@hivemagnus/hive-common/oathweave';
+import { EMBERPATH_OATHWEAVE_AUDIENCE, isOathweaveAudience, OATHWEAVE_AUDIENCE_ERROR } from '../security/oathweave-audience.js';
 import { config as loadDotEnv } from 'dotenv';
 import { DEFAULT_TRUSTED_PROXIES, isValidTrustedProxies, TRUSTED_PROXIES_ERROR } from '../security/client-address.js';
 import { oathweaveTokenUrl, oathweaveTokenUrlProblem } from '../security/oathweave-service-token.js';
@@ -136,6 +137,14 @@ export const envSchema = z.object({
   HIVE_IAM_PUBLIC_URL: optionalUrlSchema,
   HIVE_STATUS_ALLOW_INSECURE_TLS: booleanStringSchema.prefault('false'),
   HIVE_ROUTER_AUTH_MODE: z.enum(['os', 'iam-oidc']).default('os'),
+  // The one audience accepted on Oathweave user tokens for the admin API (emberpath@<serverId> on a v4 Agent server).
+  OATHWEAVE_AUDIENCE: z.preprocess(
+    (value) => (typeof value === 'string' ? (value.trim() === '' ? undefined : value.trim()) : value),
+    z.string().refine(isOathweaveAudience, { error: OATHWEAVE_AUDIENCE_ERROR }).default(EMBERPATH_OATHWEAVE_AUDIENCE),
+  ),
+  // Emberpath's bridge into Oathweave's admin API (the /api/iam/* proxy, actor service accounts,
+  // operator token exchange, password relay). `off` removes it, as a suite v4 Agent server needs.
+  EMBERPATH_IAM_BRIDGE: z.enum(['legacy', 'off']).default('legacy'),
   // Deprecated Oathweave password relay (iam-oidc /api/auth/login, /api/auth/reauthenticate). Off: both answer 410.
   EMBERPATH_PASSWORD_RELAY: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
   EMBERPATH_STEP_UP_MAX_AGE_SECONDS: z.coerce.number().int().min(1).max(3600).default(300),
@@ -330,6 +339,8 @@ function describeIssue(variable: string, source: NodeJS.ProcessEnv): string {
     return `${HIVEXUI_URL_ERROR} without credentials or a fragment, or unset. Fix it ${FIX_HINT}.`;
   }
   if (variable === 'DATABASE_URL') return `${SQLITE_DATABASE_URL_ERROR}. Fix it ${FIX_HINT}.`;
+  if (variable === 'OATHWEAVE_AUDIENCE') return `${OATHWEAVE_AUDIENCE_ERROR}, or unset for emberpath. Fix it ${FIX_HINT}.`;
+  if (variable === 'EMBERPATH_IAM_BRIDGE') return `EMBERPATH_IAM_BRIDGE must be legacy or off. Fix it ${FIX_HINT}.`;
   if (variable === 'EMBERPATH_TRUSTED_PROXIES') return `${TRUSTED_PROXIES_ERROR}. Fix it ${FIX_HINT}.`;
   if (variable.endsWith('_PORT')) {
     return `${variable} must be a TCP port between 1 and 65535. Fix it ${FIX_HINT}.`;
@@ -417,6 +428,14 @@ export function inspectEnv(source: NodeJS.ProcessEnv = process.env): { env: Env 
   const hiveMemUrlProblem = hiveMemInternalUrlProblem(env);
   if (hiveMemUrlProblem && env.NODE_ENV === 'production') {
     add('HIVEMEM_INTERNAL_URL', `HIVEMEM_INTERNAL_URL ${hiveMemUrlProblem}, because Emberpath sends its HiveMem admin credential there. Point it at the HiveMem HTTPS endpoint (for example https://hivemem:18790) and trust its certificate with HIVEMEM_CA_CERT_PATH.`);
+  }
+  if (env.EMBERPATH_IAM_BRIDGE === 'off') {
+    if (env.HIVE_ROUTER_AUTH_MODE === 'iam-oidc') {
+      add('HIVE_ROUTER_AUTH_MODE', 'HIVE_ROUTER_AUTH_MODE=iam-oidc needs the Oathweave bridge, which EMBERPATH_IAM_BRIDGE=off removes. Use HIVE_ROUTER_AUTH_MODE=os and sign in through Oathweave (HiveXUI), or set EMBERPATH_IAM_BRIDGE=legacy.');
+    }
+    if (env.HIVE_ROUTER_IAM_CLIENT_SECRET) {
+      add('HIVE_ROUTER_IAM_CLIENT_SECRET', 'HIVE_ROUTER_IAM_CLIENT_SECRET must be unset when EMBERPATH_IAM_BRIDGE=off: with the bridge off Emberpath holds no Oathweave admin client. Remove it, or set EMBERPATH_IAM_BRIDGE=legacy.');
+    }
   }
   if (env.HIVE_ROUTER_AUTH_MODE === 'iam-oidc' && !env.HIVE_ROUTER_IAM_CLIENT_SECRET) {
     add('HIVE_ROUTER_IAM_CLIENT_SECRET', 'HIVE_ROUTER_IAM_CLIENT_SECRET is required when HIVE_ROUTER_AUTH_MODE=iam-oidc. Set it to the hive-router client secret registered in Hive IAM (at least 24 characters), or use HIVE_ROUTER_AUTH_MODE=os.');

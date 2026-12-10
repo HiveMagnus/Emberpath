@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Adds `OATHWEAVE_AUDIENCE`, the one audience accepted on Oathweave user tokens for the admin API
+  (default `emberpath`, unchanged). A suite v4 Agent server sets `emberpath@<serverId>`; a
+  malformed value stops the start.
+- Adds `EMBERPATH_IAM_BRIDGE` (`legacy`, the default and today's behaviour, or `off`). With `off`
+  Emberpath makes no call to Oathweave's admin API: `/api/iam/*` and actor onboarding, rotation
+  and disable answer `410 IAM_BRIDGE_DISABLED`, the operator token exchange and the password relay
+  are off, and `HIVE_ROUTER_AUTH_MODE=iam-oidc` or a set `HIVE_ROUTER_IAM_CLIENT_SECRET` stops the
+  start.
 - Rebuilds the suite container images with Node.js 26.15.0.
 
 ## [2.14.1] - 2026-12-04

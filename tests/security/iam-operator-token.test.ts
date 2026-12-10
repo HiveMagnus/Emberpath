@@ -34,6 +34,15 @@ beforeEach(() => {
 });
 
 describe('the operator token', () => {
+  it('is not exchanged at all when EMBERPATH_IAM_BRIDGE=off', async () => {
+    const fetch = vi.fn(async () => issued('delegated-1'));
+    const result = await operatorIamToken('session-1', { ...env, EMBERPATH_IAM_BRIDGE: 'off' } as Env, { fetch, now });
+    expect(result).toMatchObject({ ok: false, reason: 'unavailable' });
+    expect(fetch).not.toHaveBeenCalled();
+    // legacy (the default) still exchanges.
+    expect(await operatorIamToken('session-1', { ...env, EMBERPATH_IAM_BRIDGE: 'legacy' } as Env, { fetch, now })).toEqual({ ok: true, token: 'delegated-1' });
+  });
+
   it('is exchanged from the person\'s refresh token for Oathweave\'s API, with Emberpath\'s client as the caller', async () => {
     const fetch = vi.fn(async () => issued('delegated-1'));
     expect(await operatorIamToken('session-1', env, { fetch, now })).toEqual({ ok: true, token: 'delegated-1' });

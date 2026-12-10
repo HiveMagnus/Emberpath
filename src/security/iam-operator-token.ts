@@ -40,6 +40,8 @@ export type OperatorTokenResult =
   | { ok: true; token: string }
   | { ok: false; reason: OperatorTokenRefusal; oauthError?: string; message: string };
 
+const BRIDGE_OFF: OperatorTokenResult = { ok: false, reason: 'unavailable', message: 'The Oathweave bridge is off (EMBERPATH_IAM_BRIDGE=off): operator tokens are not exchanged.' };
+
 interface Entry {
   subject: IamOperatorSession;
   /** When the admin session ends (epoch ms): the subject is not kept beyond it. */
@@ -170,6 +172,8 @@ async function exchange(entry: Entry, env: Env, options: OperatorTokenOptions, n
  * is remembered for a few seconds so a page of requests does not become a page of exchanges.
  */
 export async function operatorIamToken(sessionId: string | undefined, env: Env, options: OperatorTokenOptions = {}): Promise<OperatorTokenResult> {
+  // No token exchange without the Oathweave bridge: nothing is sent to Oathweave.
+  if (env.EMBERPATH_IAM_BRIDGE === 'off') return BRIDGE_OFF;
   const now = options.now ?? (() => Date.now());
   const entry = sessionId ? subjects.get(sessionId) : undefined;
   if (!sessionId || !entry) return SIGN_IN_REQUIRED;

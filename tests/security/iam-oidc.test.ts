@@ -49,6 +49,8 @@ function testEnv(): Env {
     HIVE_IAM_PUBLIC_URL: `${baseUrl}/iam`,
     HIVE_STATUS_ALLOW_INSECURE_TLS: false,
     HIVE_ROUTER_AUTH_MODE: 'iam-oidc',
+    OATHWEAVE_AUDIENCE: 'emberpath',
+    EMBERPATH_IAM_BRIDGE: 'legacy',
     HIVE_ROUTER_IAM_CLIENT_ID: 'hive-router',
     HIVE_ROUTER_IAM_CLIENT_SECRET: 'router-client-secret-1234567890',
     HIVE_ROUTER_IAM_REDIRECT_URI: 'https://localhost:9443/api/auth/oidc/callback',
@@ -286,6 +288,12 @@ describe('security/iam-oidc', () => {
 
   it('rejects a wrong authenticator code', async () => {
     await expect(authenticateIamOidcUser('mfa-user', 'correct-password', testEnv(), { mfaCode: '000000' })).resolves.toBeNull();
+  });
+
+  it('relays nothing to Oathweave when EMBERPATH_IAM_BRIDGE=off', async () => {
+    await expect(authenticateIamOidcUser('admin', 'correct-password', { ...testEnv(), EMBERPATH_IAM_BRIDGE: 'off' })).resolves.toBeNull();
+    expect(seen.forwardedFor).toEqual([]);
+    expect(seen.logouts).toEqual([]);
   });
 
   it('returns null for invalid IAM credentials', async () => {

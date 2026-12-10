@@ -177,6 +177,8 @@ export async function authenticateIamOidcUser(
   env: Env = loadEnv(),
   options: IamSignInOptions = {},
 ): Promise<IamOidcUser | IamMfaRequired | null> {
+  // EMBERPATH_IAM_BRIDGE=off refuses iam-oidc at start; this keeps the relay shut regardless.
+  if (env.EMBERPATH_IAM_BRIDGE === 'off') return null;
   const clientSecret = env.HIVE_ROUTER_IAM_CLIENT_SECRET;
   if (!username || !password || !clientSecret) return null;
 
