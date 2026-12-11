@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [2.15.0] - 2026-12-11
+
 - An assigned Ops user can administer a linked Agent server within their exact router permissions
   without a local admin account. Existing account mappings retain their audit identity.
 
