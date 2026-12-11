@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- An assigned Ops user can administer a linked Agent server within their exact router permissions
+  without a local admin account. Existing account mappings retain their audit identity.
+
 - Adds `OATHWEAVE_AUDIENCE`, the one audience accepted on Oathweave user tokens for the admin API
   (default `emberpath`, unchanged). A suite v4 Agent server sets `emberpath@<serverId>`; any
   other value (another product's audience included) stops the start.

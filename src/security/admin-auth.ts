@@ -3,8 +3,9 @@ import { SignJWT, jwtVerify } from 'jose';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import type { Context, Next } from 'hono';
 import { clientAddress } from './client-address.js';
-import { randomUUID } from 'node:crypto';
-import { configuredOathweaveVerifier, linkedLocalId, parseAccountLinks } from './admin-identity.js';
+import { createHash, randomUUID } from 'node:crypto';
+import { configuredOathweaveVerifier, linkedLocalId, parseAccountLinks, type OathweaveIdentity } from './admin-identity.js';
+import { audienceServerId, oathweaveAudience } from './oathweave-audience.js';
 import { loadEnv } from '../config/env.js';
 import { expandAdminPermissions } from './admin-permissions.js';
 import { authenticateIamOidcUser, endIamOperatorSession, type IamMfaRequired, type IamOperatorSession, type IamSignInOptions } from './iam-oidc.js';
@@ -15,6 +16,26 @@ import type { AppVariables } from '../types/app.js';
 
 const SESSION_COOKIE = 'hive_router_admin';
 const SESSION_TTL_SECONDS = 60 * 60 * 24;
+
+function configuredAgentServer(): string | undefined {
+  return audienceServerId(oathweaveAudience(process.env.OATHWEAVE_AUDIENCE));
+}
+
+async function resolveResourceUser(identity: OathweaveIdentity): Promise<AdminUser | null> {
+  const agentServer = configuredAgentServer();
+  if (agentServer && identity.agentServerId !== agentServer) return null;
+  const links = parseAccountLinks(process.env.EMBERPATH_OATHWEAVE_IDENTITIES_JSON ?? '[]');
+  const mapped = links.find(link => link.issuer === identity.issuer && link.subject === identity.subject);
+  if (mapped) return prisma.adminUser.findUnique({ where: { id: linkedLocalId(links, identity) } });
+  if (!agentServer || !identity.permissions.some(permission => permission.startsWith('router:'))) return null;
+  // Only a verified, scoped Ops identity can create a linked actor. It has no local password.
+  const digest = createHash('sha256').update(JSON.stringify([identity.issuer, identity.subject])).digest('hex');
+  const id = 'oathweave-' + digest;
+  const username = 'oathweave-' + digest.slice(0, 22);
+  const user = await prisma.adminUser.upsert({ where: { id }, update: {},
+    create: { id, username, displayName: identity.displayName.slice(0, 200), passwordHash: EXTERNALLY_MANAGED_PASSWORD_HASH } });
+  return user.username === username && user.passwordHash === EXTERNALLY_MANAGED_PASSWORD_HASH ? user : null;
+}
 
 export interface AuthenticatedAdmin {
   user: AdminUser;
@@ -109,6 +130,7 @@ export async function authenticateAdmin(
   password: string,
   options: IamSignInOptions = {},
 ): Promise<AuthenticatedAdmin | IamMfaRequired | null> {
+  if (configuredAgentServer()) return null;
   const env = loadEnv();
   if (env.HIVE_ROUTER_AUTH_MODE === 'iam-oidc') {
     const iamUser = await authenticateIamOidcUser(username, password, env, { ...options, keepSession: true });
@@ -193,13 +215,13 @@ export async function verifyAdminSession(
       const verify = configuredOathweaveVerifier();
       if (!verify) return null;
       const identity = await verify(authorization.slice(7));
-      const localId=linkedLocalId(parseAccountLinks(process.env.EMBERPATH_OATHWEAVE_IDENTITIES_JSON??'[]'),identity);
-      const user=await prisma.adminUser.findUnique({where:{id:localId}});
+      const user = await resolveResourceUser(identity);
       if(!user)return null;
       return {user,roles:identity.roles,permissions:identity.permissions,authMode:'iam-oidc',iamSubject:identity.subject,resourceAuthorization:true,
         sessionId:identity.sessionId,...(identity.authenticatedAt!==undefined?{authenticatedAt:identity.authenticatedAt}:{})};
     } catch { return null; }
   }
+  if (configuredAgentServer()) return null;
   const token = getCookie(context, SESSION_COOKIE);
   if (!token) {
     return null;

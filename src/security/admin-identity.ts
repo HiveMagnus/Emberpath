@@ -8,12 +8,13 @@
  */
 import {
   createOathweaveVerifier as createSharedOathweaveVerifier,
+  OathweaveError,
   parseIdentityLinks,
   requireIdentityLink,
   type OathweaveIdentityLink,
   type OathweaveVerifierOptions,
 } from '@hivemagnus/hive-common/oathweave';
-import { oathweaveAudience } from './oathweave-audience.js';
+import { audienceServerId, oathweaveAudience } from './oathweave-audience.js';
 
 export interface OathweaveOptions {
   issuer: string;
@@ -28,6 +29,7 @@ export interface OathweaveIdentity {
   roles: string[];
   permissions: string[];
   displayName: string;
+  agentServerId?: string;
   /** Epoch milliseconds, as before. */
   authenticatedAt?: number;
 }
@@ -38,6 +40,7 @@ export function createOathweaveVerifier(
   options: OathweaveOptions,
   overrides: Pick<OathweaveVerifierOptions, 'keys' | 'fetch' | 'now'> = {},
 ): OathweaveVerify {
+  const agentServer = audienceServerId(options.audience);
   const verifier = createSharedOathweaveVerifier({
     issuer: options.issuer,
     audience: options.audience,
@@ -56,6 +59,7 @@ export function createOathweaveVerifier(
   });
   return async (token) => {
     const principal = await verifier.verifyUser(token);
+    if (agentServer && principal.claims['hive_installation'] !== agentServer) throw new OathweaveError('invalid_claims');
     return {
       subject: principal.subject,
       issuer: principal.issuer,
@@ -63,6 +67,7 @@ export function createOathweaveVerifier(
       permissions: [...principal.permissions],
       roles: [...principal.roles],
       displayName: principal.displayName,
+      ...(agentServer ? { agentServerId: agentServer } : {}),
       ...(principal.authTime !== undefined ? { authenticatedAt: principal.authTime * 1000 } : {}),
     };
   };
