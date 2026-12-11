@@ -7,9 +7,13 @@
  */
 export const EMBERPATH_OATHWEAVE_AUDIENCE = 'emberpath';
 
-const OATHWEAVE_AUDIENCE_PATTERN = /^emberpath(?:@(?!.*--)[a-z](?:[a-z0-9-]{0,46}[a-z0-9])?)?$/u;
+const OATHWEAVE_AUDIENCE_PATTERN = /^emberpath(?:@((?!.*--)[a-z](?:[a-z0-9-]{0,46}[a-z0-9])?))?$/u;
 
 export const OATHWEAVE_AUDIENCE_ERROR = 'OATHWEAVE_AUDIENCE must be emberpath or emberpath@<serverId>';
+
+export function audienceServerId(audience: string): string | undefined {
+  return OATHWEAVE_AUDIENCE_PATTERN.exec(audience)?.[1];
+}
 
 export function isOathweaveAudience(value: string): boolean {
   return OATHWEAVE_AUDIENCE_PATTERN.test(value);

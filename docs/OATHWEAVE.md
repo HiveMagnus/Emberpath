@@ -32,7 +32,9 @@ Another product's audience, several audiences, spaces or a URL stop the start. U
 ```
 
 `localId` means existing AdminUser ID; it may not be `system` or start with `service:`.
-Link issuers must be HTTPS URLs. Unlinked subjects are denied.
+Link issuers must be HTTPS URLs. Standalone and Suite 3 require an account mapping. Linked Agent
+servers accept verified Ops users with the exact installation claim and granted router permissions.
+Existing mapped accounts retain their local audit identity.
 Duplicate issuer/subject links, extra fields, and email-based mappings are rejected.
 Do not put live links or credentials in Git. Prepare and review links independently
 for each installation before applying configuration. No API request creates a
