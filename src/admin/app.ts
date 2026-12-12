@@ -10,7 +10,7 @@ import { UpgradeApplyRequest, UpgradePlanRequest } from '../contracts/upgrades.j
 import { HTTPException } from 'hono/http-exception';
 import {importConfiguration} from './config-transfer.js';
 import { actorJournal, actorJournalWrite, actorCredentials } from './actor-journal-runtime.js';
-import type { ActorLease, ActorStep } from './actor-journal.js';
+import type { ActorStep } from './actor-journal.js';
 import { routingSnapshot, applyRoutingRevision, routingHistory, savedRoutingRevision } from '../routing/revisions.js';
 import { MemoryWriteSchema } from '../contracts/memory-operations.js';
 import { ProviderKind, Prisma, type AdminUser, type ClientApiKey } from '../generated/prisma/client.js';
@@ -29,16 +29,15 @@ import {
 } from '../telemetry/metrics.js';
 import type { AppVariables } from '../types/app.js';
 import { requestIdMiddleware } from '../utils/request.js';
-import { authenticateAdmin, isMfaRequired, createAdminSession, destroyAdminSession, requireAdminAuth, verifyAdminSession, type AuthenticatedAdmin } from '../security/admin-auth.js';
+import { authenticateAdmin, createAdminSession, destroyAdminSession, requireAdminAuth, verifyAdminSession, type AuthenticatedAdmin } from '../security/admin-auth.js';
 import { isRecentAuthenticationError } from '@hivemagnus/hive-common/oathweave';
 import { linkedLocalId, parseAccountLinks } from '../security/admin-identity.js';
 import { STEP_UP_CHALLENGE_TTL_MS, recentAuthenticationWindowMs, issueStepUpChallenge, rememberStepUp, rememberedStepUp, stepUpSettingsFromEnvironment, stepUpVerifier, takeStepUpChallenge } from '../security/step-up.js';
 import { decodeJwt } from 'jose';
-import { createOathweaveServiceToken, oathweaveTokenUrl, type OathweaveServiceToken, type OathweaveTokenEvent } from '../security/oathweave-service-token.js';
-import { operatorIamToken, rejectOperatorIamToken, type OperatorTokenResult } from '../security/iam-operator-token.js';
+import { createOathweaveServiceToken, type OathweaveTokenEvent } from '../security/oathweave-service-token.js';
 import { createHiveMemCredential, type HiveMemCredential } from '../security/hivemem-credential.js';
 import { hiveMemTlsOptions, iamTlsOptions } from '../security/iam-tls.js';
-import { decryptText, digestText, encryptText, generateOpenAiStyleApiKey, hashValue, maskSecret, safeEqualText } from '../security/crypto.js';
+import { digestText, encryptText, generateOpenAiStyleApiKey, hashValue, maskSecret, safeEqualText } from '../security/crypto.js';
 import { applyAdminSecurityHeaders } from '../security/headers.js';
 import { prisma } from '../storage/client.js';
 import { getProviderAdapter, listProviderRuntimes } from '../providers/index.js';
@@ -63,9 +62,7 @@ import { getSecurityExporterJwksStatus } from '../security/security-exporter-jwk
 import { inspectTlsCertificate } from '../status/tls-certificate.js';
 import {
   mapServiceHealthState,
-  normalizeIamHealthPayload,
   normalizeMemoryHealthPayload,
-  requestIamHealth,
   requestMemoryHealth,
   type HiveAppKey,
   type HiveAppStatus,
@@ -105,52 +102,12 @@ import {
 } from './schemas.js';
 import { buildHiveActors, buildIncidentTimeline, type HiveActor } from './unified-views.js';
 
-const actorCreateSchema = z.object({
-  agentId: z.string().min(2).max(32).regex(/^[a-z0-9_-]+$/u),
-  displayName: z.string().min(2).max(128),
-  description: z.string().max(512).optional().default(''),
-  iamClientId: z.string().min(1),
-  roleIds: z.array(z.string().min(1)).optional().default([]),
-  scopes: z.array(z.string().min(1)).optional().default([
-      'memories:read',
-      'memories:write',
-      'sessions:read',
-      'sessions:write',
-      'context:read',
-      'agents:read',
-      'workspaces:read',
-      'workspaces:write',
-      'webhooks:read',
-      'webhooks:write',
-      'queue:read',
-    ]),
-  hostLabel: z.string().max(128).optional().default(''),
-  workspaceId: z.string().min(1).max(100).regex(/^[a-z0-9_-]+$/).default('default'),
-  owningProject: z.string().max(100).default(''),
-  expiresHours: z.number().int().min(1).max(720).default(24),
-  allowedIps: z.array(z.string().min(1)).optional().default([]),
-});
-
 const actorLifecycleSchema = z.object({
   operationId: z.guid().optional(),
   kind: z.enum(['user', 'service-account', 'system-user', 'router-key', 'memory-agent']).optional(),
   label: z.string().optional(),
   identifiers: z.record(z.string(), z.unknown()).optional().default({}),
 });
-
-const DEFAULT_MEMORY_AGENT_SCOPES = [
-  'memories:read',
-  'memories:write',
-  'sessions:read',
-  'sessions:write',
-  'context:read',
-  'agents:read',
-  'workspaces:read',
-  'workspaces:write',
-  'webhooks:read',
-  'webhooks:write',
-  'queue:read',
-] as const;
 
 function clampText(value: string, max: number): string {
   if (value.length <= max) return value;
@@ -306,33 +263,6 @@ function logServiceTokenEvent(name: string): (event: OathweaveTokenEvent) => voi
     : log('warn', `${name} refresh failed`, { reason: event.reason });
 }
 
-let iamProxyTokenState: { env: Env; token: OathweaveServiceToken | null } | null = null;
-
-/** The Router's own Oathweave client token for the IAM proxy, one per loaded configuration. */
-function iamProxyToken(): OathweaveServiceToken | null {
-  const env = loadEnv();
-  if (iamProxyTokenState?.env !== env) {
-    iamProxyTokenState = {
-      env,
-      token: env.HIVE_ROUTER_IAM_CLIENT_SECRET && !iamBridgeOff(env)
-        ? createOathweaveServiceToken({
-            tokenUrl: oathweaveTokenUrl(env.HIVE_IAM_INTERNAL_URL),
-            clientId: env.HIVE_ROUTER_IAM_CLIENT_ID,
-            clientSecret: env.HIVE_ROUTER_IAM_CLIENT_SECRET,
-            scope: env.HIVE_ROUTER_IAM_PROXY_SCOPES,
-            env,
-            onEvent: logServiceTokenEvent('IAM proxy token'),
-          })
-        : null,
-    };
-  }
-  return iamProxyTokenState.token;
-}
-
-async function getIamProxyAccessToken(): Promise<string | null> {
-  return (await iamProxyToken()?.token()) ?? null;
-}
-
 function buildProxyResponseHeaders(headers: IncomingMessage["headers"]): Headers {
   const responseHeaders = new Headers();
   for (const [key, value] of Object.entries(headers)) {
@@ -412,111 +342,6 @@ function extractArray(payload: unknown, keys: string[]): Record<string, unknown>
     if (Array.isArray(value)) return value.filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === 'object' && !Array.isArray(entry));
   }
   return [];
-}
-
-/**
- * Who a call to Oathweave is made as.
- *
- * - `operator`: the console operator is an Oathweave user (`iam-oidc` sign-in). The call carries a
- *   token Oathweave issued for that person by token exchange, so Oathweave authorizes it as that
- *   person; without such a token the call is not made (security/iam-operator-token.ts).
- * - `client`: Emberpath's own client token. Oathweave gives it the client's own permissions and
- *   nothing more. For an OS-mode operator it comes with `x-hive-operator`, which names the
- *   operator for Oathweave's audit trail and grants nothing; Emberpath's own reads send none.
- */
-type IamCaller =
-  | { kind: 'operator'; sessionId: string | undefined }
-  | { kind: 'client'; operator?: string };
-
-/** Emberpath's own reads (inventory and incident views it serves under its own permissions). */
-const EMBERPATH_ITSELF: IamCaller = { kind: 'client' };
-
-/** The caller for a request an operator makes through the console. */
-async function iamCallerFor(context: Context<{ Variables: AppVariables }>): Promise<IamCaller> {
-  const operator = await verifyAdminSession(context);
-  if (!operator) return EMBERPATH_ITSELF;
-  // A bearer principal has no console session here, so no subject is held for it: it gets no token.
-  if (operator.authMode === 'iam-oidc') return { kind: 'operator', sessionId: operator.resourceAuthorization ? undefined : operator.sessionId };
-  return {
-    kind: 'client',
-    operator: JSON.stringify({
-      id: operator.user.id,
-      sessionId: operator.sessionId,
-      authenticatedAt: operator.authenticatedAt,
-      authMode: operator.authMode,
-    }),
-  };
-}
-
-type IamCredential =
-  | { ok: true; token: string; headers: Record<string, string>; refused: () => void }
-  | { ok: false; status: 403 | 502; body: Record<string, unknown> };
-
-/** The refusal a console gets when no token can be had for its operator. Nothing is sent to Oathweave. */
-function operatorTokenRefusal(result: Exclude<OperatorTokenResult, { ok: true }>): Extract<IamCredential, { ok: false }> {
-  if (result.reason === 'unavailable') return { ok: false, status: 502, body: { error: 'IAM operator token unavailable', message: result.message } };
-  // The console answers STEP_UP_REQUIRED by asking the operator to sign in again, which is the cure.
-  if (result.reason === 'sign-in-required' || result.oauthError === 'invalid_request') {
-    return { ok: false, status: 403, body: { error: 'STEP_UP_REQUIRED', reason: 'IAM_SESSION_REQUIRED', message: result.message } };
-  }
-  return { ok: false, status: 403, body: { error: 'IAM_OPERATOR_TOKEN_REFUSED', reason: result.oauthError ?? 'refused', message: result.message } };
-}
-
-/** The bearer token and headers for one call. An operator's call fails closed: it never uses the client token. */
-async function iamCredential(caller: IamCaller): Promise<IamCredential> {
-  if (caller.kind === 'operator') {
-    const result = await operatorIamToken(caller.sessionId, loadEnv());
-    if (!result.ok) return operatorTokenRefusal(result);
-    return { ok: true, token: result.token, headers: {}, refused: () => rejectOperatorIamToken(caller.sessionId, result.token) };
-  }
-  const token = await getIamProxyAccessToken();
-  if (!token) return { ok: false, status: 502, body: { error: 'IAM proxy token unavailable' } };
-  return {
-    ok: true,
-    token,
-    // Oathweave refuses writes made with the client token unless they name the operator.
-    headers: caller.operator ? { 'x-hive-operator': caller.operator } : {},
-    refused: () => iamProxyToken()?.reject(token),
-  };
-}
-
-/**
- * Calls Oathweave as `caller`. A refused token is renewed and the call retried once. When no
- * token can be had for an operator, the answer is that refusal (403 or 502) and no call is made.
- */
-async function requestIamServiceJson(path: string, requestId: string, body?: unknown, method?: string, caller: IamCaller = EMBERPATH_ITSELF): Promise<ServiceJsonResult | null> {
-  const env = loadEnv();
-  // With the bridge off nothing reaches Oathweave's admin API: reads come back empty, writes are refused earlier.
-  if (iamBridgeOff(env)) return null;
-  const targetUrl = new URL(`api/v1/${path.replace(/^\/+/, '')}`, trimSlash(env.HIVE_IAM_INTERNAL_URL) + '/');
-  for (let attempt = 0; ; attempt += 1) {
-    const credential = await iamCredential(caller);
-    if (!credential.ok) return caller.kind === 'operator' ? { status: credential.status, body: credential.body } : null;
-    const response = await requestServiceJson(targetUrl, {
-      method: method ?? (typeof body === 'undefined' ? 'GET' : 'POST'),
-      body,
-      headers: {
-        authorization: `Bearer ${credential.token}`,
-        'x-request-id': requestId,
-        'x-hive-request-id': requestId,
-        ...credential.headers,
-      },
-      allowInsecureTls: env.HIVE_ROUTER_IAM_ALLOW_INSECURE_TLS,
-      tls: iamTlsOptions(targetUrl, env),
-    });
-    // Oathweave refuses an unauthenticated request before acting, so one retry is safe.
-    if (response.status === 401) {
-      credential.refused();
-      if (attempt === 0) continue;
-    }
-    return response;
-  }
-}
-
-async function requestIamJson(path: string, requestId: string): Promise<unknown> {
-  const response = await requestIamServiceJson(path, requestId);
-  if (!response) return null;
-  return response.status >= 200 && response.status < 300 ? response.body : null;
 }
 
 const MEMORY_CREDENTIAL_MISSING = 'No HiveMem credential is configured on Emberpath: set EMBERPATH_HIVEMEM_CLIENT_ID and EMBERPATH_HIVEMEM_CLIENT_SECRET (self-renewing), or HIVE_ROUTER_MEMORY_PROXY_TOKEN.';
@@ -666,70 +491,8 @@ function readProxyBody(response: IncomingMessage, maxBytes = 2 * 1024 * 1024): P
   });
 }
 
-async function proxyIamRequest(context: Context<{ Variables: AppVariables }>): Promise<Response> {
-  const env = loadEnv();
-  if (iamBridgeOff(env)) return iamBridgeRefusal(context);
-  const incomingUrl = new URL(context.req.url);
-  const normalizedPath = normalizeAdminPath(rawRequestPathname(context.req.url));
-  if (normalizedPath === null) return context.json({ error: "Invalid request path" }, 400);
-  const suffix = normalizedPath.replace(/^\/api\/iam\/?/, "").split("/").map(encodeURIComponent).join("/");
-  const targetUrl = new URL(`api/v1/${suffix}${incomingUrl.search}`, trimSlash(env.HIVE_IAM_INTERNAL_URL) + "/");
-  const method = context.req.method.toUpperCase();
-  const bodyBuffer = method === "GET" || method === "HEAD" ? undefined : Buffer.from(await context.req.raw.arrayBuffer());
-  const headers = buildProxyRequestHeaders(context.req.raw, targetUrl, context.get('requestId'), await requestClientIp(context));
-  delete headers.authorization;
-  delete headers.Authorization;
-  delete headers.cookie;
-  delete headers.Cookie;
-  // Oathweave reads this header only as Emberpath's own claim; never pass a caller's copy through.
-  delete headers['x-hive-operator'];
-  const credential = await iamCredential(await iamCallerFor(context));
-  if (!credential.ok) return context.json(credential.body, credential.status);
-  headers.authorization = `Bearer ${credential.token}`;
-  Object.assign(headers, credential.headers);
-  if (bodyBuffer) headers["content-length"] = String(bodyBuffer.length);
-
-  return new Promise((resolve) => {
-    const handleResponse = async (response: IncomingMessage) => {
-      try {
-        const responseHeaders = buildProxyResponseHeaders(response.headers);
-        responseHeaders.delete("set-cookie");
-        const body = await readProxyBody(response, env.MAX_ADMIN_BODY_BYTES);
-        // A refused token is not reused: the next request obtains a new one, or is told why not.
-        if (response.statusCode === 401) credential.refused();
-        resolve(new Response(new Uint8Array(body), {
-          status: response.statusCode ?? 502,
-          headers: responseHeaders,
-        }));
-      } catch (error) {
-        log("warn", "IAM proxy response exceeded limit", { error: error instanceof Error ? error.message : String(error) });
-        resolve(new Response("Bad Gateway", { status: 502 }));
-      }
-    };
-
-    const upstreamRequest = targetUrl.protocol === "https:"
-      ? httpsRequest(targetUrl, {
-          method,
-          headers,
-          ...iamTlsOptions(targetUrl, env),
-        }, handleResponse)
-      : httpRequest(targetUrl, { method, headers }, handleResponse);
-
-    upstreamRequest.setTimeout(30_000, () => upstreamRequest.destroy(new Error("IAM proxy timed out")));
-    upstreamRequest.on("error", (error) => {
-      log("warn", "IAM proxy failed", {
-        path: incomingUrl.pathname,
-        error: error instanceof Error ? error.message : String(error),
-      });
-      resolve(context.json({ error: "IAM proxy failed" }, 502));
-    });
-    if (bodyBuffer) upstreamRequest.write(bodyBuffer);
-    upstreamRequest.end();
-  });
-}
-
 async function probeHiveService(
-  key: Extract<HiveAppKey, 'iam' | 'memory'>,
+  key: Extract<HiveAppKey, 'memory'>,
   name: string,
   role: string,
   internalUrl: string,
@@ -746,24 +509,11 @@ async function probeHiveService(
     const targetUrl = new URL(healthUrl);
     const options = {
       allowInsecureTls,
-      tls: key === 'iam' ? iamTlsOptions(targetUrl, env) : hiveMemTlsOptions(targetUrl, env),
+      tls: hiveMemTlsOptions(targetUrl, env),
       ...(requestId ? { requestId } : {}),
     };
-    let payload: ServiceHealthPayload | null = null;
-    let ok = false;
-    let statusCode = 0;
-
-    if (key === 'iam') {
-      const probe = await requestIamHealth(healthUrl, options);
-      ok = probe.ok;
-      statusCode = probe.statusCode;
-      payload = probe.payload ? normalizeIamHealthPayload(probe.payload) : null;
-    } else {
-      const probe = await requestMemoryHealth(healthUrl, options);
-      ok = probe.ok;
-      statusCode = probe.statusCode;
-      payload = probe.payload ? normalizeMemoryHealthPayload(probe.payload) : null;
-    }
+    const { ok, statusCode, payload: raw } = await requestMemoryHealth(healthUrl, options);
+    const payload = raw ? normalizeMemoryHealthPayload(raw) : null;
 
     const latencyMs = Date.now() - startedAt;
     return {
@@ -843,10 +593,7 @@ export async function buildHiveStatus(env: ReturnType<typeof loadEnv>, requestId
     },
   };
 
-  // With the bridge off Oathweave runs on the Ops server: it is not probed from here or listed.
-  const bridgeOff = iamBridgeOff(env);
-  const [memoryStatus, iamStatus] = await Promise.all([
-    probeHiveService(
+  const memoryStatus = await probeHiveService(
       'memory',
       'Hive Memory',
       'semantic memory, task history, and relationship graph',
@@ -856,54 +603,23 @@ export async function buildHiveStatus(env: ReturnType<typeof loadEnv>, requestId
       '/dashboard',
       env.HIVE_STATUS_ALLOW_INSECURE_TLS,
       requestId,
-    ),
-    bridgeOff ? Promise.resolve(null) : probeHiveService(
-      'iam',
-      'Hive IAM',
-      'identity, OAuth clients, roles, and Linux account mapping',
-      env.HIVE_IAM_INTERNAL_URL,
-      env.HIVE_IAM_PUBLIC_URL,
-      '/api/v1/health/ready',
-      '/api/v1/docs',
-      env.HIVE_STATUS_ALLOW_INSECURE_TLS,
-      requestId,
-    ),
-  ]);
+    );
 
-  const skew = compatibilityWarnings({ iam: typeof iamStatus?.details?.version === 'string' ? iamStatus.details.version : undefined, memory: typeof memoryStatus.details?.version === 'string' ? memoryStatus.details.version : undefined, router:metadata(releasePackageRoot).version }, ownRelease(releasePackageRoot));
+  const skew = compatibilityWarnings({ memory: typeof memoryStatus.details?.version === 'string' ? memoryStatus.details.version : undefined, router:metadata(releasePackageRoot).version }, ownRelease(releasePackageRoot));
   for (const message of skew.filter(message => !message.startsWith('skills:'))) routerStatus.checks.push({ name:'version-compatibility',status:'warn',message });
   return {
     generatedAt: new Date().toISOString(),
     uiUrl: env.HIVE_UI_PUBLIC_URL,
-    apps: iamStatus ? [iamStatus, memoryStatus, routerStatus] : [memoryStatus, routerStatus],
+    apps: [memoryStatus, routerStatus],
   };
 }
 
-const mfaCodeSchema = z.string().trim().min(1).max(64).optional();
 
 const loginSchema = z.object({
   username: z.string().min(1),
   password: z.string().min(1),
-  /** TOTP or recovery code for an Oathweave account with multi-factor authentication. */
-  mfaCode: mfaCodeSchema,
 });
 
-/**
- * The answer for an Oathweave account that needs a second factor. The password was right, so
- * this is not a failed attempt; the caller repeats the request with `mfaCode`, or signs in
- * through HiveXUI, which runs Oathweave's own sign-in (passkeys need that path).
- */
-function mfaRequiredResponse(context: Context, methods: string[]): Response {
-  const codeAccepted = methods.length === 0 || methods.includes('totp');
-  return context.json({
-    error: 'MFA_REQUIRED',
-    code: 'MFA_REQUIRED',
-    message: codeAccepted
-      ? 'This account uses multi-factor authentication. Repeat the request with mfaCode set to the current authenticator or recovery code, or sign in through HiveXUI.'
-      : 'This account uses multi-factor authentication. Sign in through HiveXUI, or repeat the request with mfaCode set to a recovery code.',
-    methods,
-  }, 401);
-}
 
 
 const pendingCodexOAuth = new Map<string, CodexDeviceCode>();
@@ -1161,11 +877,6 @@ export function requiresRecentAuthentication(method: string, pathname: string): 
 /** Where EMBERPATH_IAM_BRIDGE is explained. */
 export const IAM_BRIDGE_DOCS = 'https://github.com/HiveMagnus/Emberpath/blob/main/docs/OATHWEAVE.md#turning-the-oathweave-bridge-off';
 
-/** True when EMBERPATH_IAM_BRIDGE=off: Emberpath makes no call to Oathweave's admin API. */
-function iamBridgeOff(env: Env = loadEnv()): boolean {
-  return env.EMBERPATH_IAM_BRIDGE === 'off';
-}
-
 /** The answer of a route that needs the Oathweave bridge while EMBERPATH_IAM_BRIDGE=off. Nothing is sent to Oathweave. */
 function iamBridgeRefusal(context: Context<{ Variables: AppVariables }>): Response {
   context.header('Cache-Control', 'no-store');
@@ -1173,43 +884,6 @@ function iamBridgeRefusal(context: Context<{ Variables: AppVariables }>): Respon
     error: 'IAM_BRIDGE_DISABLED',
     message: 'This Emberpath has no Oathweave bridge (EMBERPATH_IAM_BRIDGE=off). Manage identities in Oathweave (HiveXUI) and create agents from Magnus.',
     docs: IAM_BRIDGE_DOCS,
-  }, 410);
-}
-
-/** Route guard for actor onboarding and rotation, which need Oathweave service accounts. */
-async function requireIamBridge(context: AdminContext, next: Next): Promise<Response | void> {
-  if (iamBridgeOff()) return iamBridgeRefusal(context);
-  await next();
-}
-
-const PASSWORD_RELAY_PATHS = new Set(['/api/auth/login', '/api/auth/reauthenticate']);
-/** Where the retirement of the password endpoints is explained. */
-export const PASSWORD_RELAY_DOCS = 'https://github.com/HiveMagnus/Emberpath/blob/main/docs/OATHWEAVE.md#password-sign-in-is-retired';
-/** RFC 9745 `Deprecation` (the date it was deprecated) and RFC 8594 `Sunset` for the password endpoints. */
-const PASSWORD_RELAY_DEPRECATED_AT = '@1795651200'; // 2026-11-26T00:00:00Z
-const PASSWORD_RELAY_SUNSET = 'Mon, 31 May 2027 00:00:00 GMT';
-
-function markPasswordRelayDeprecated(context: AdminContext): void {
-  context.header('Deprecation', PASSWORD_RELAY_DEPRECATED_AT);
-  context.header('Sunset', PASSWORD_RELAY_SUNSET);
-  context.header('Link', `<${PASSWORD_RELAY_DOCS}>; rel="deprecation"; type="text/html"`);
-}
-
-/**
- * The Oathweave password relay (`iam-oidc` sign-in): 410 unless EMBERPATH_PASSWORD_RELAY=true,
- * deprecated either way. OS sign-in (PAM) checks a local credential, relays nothing, and stays.
- */
-function passwordRelayRefusal(context: AdminContext, pathname: string): Response | undefined {
-  if (!PASSWORD_RELAY_PATHS.has(pathname)) return undefined;
-  const env = loadEnv();
-  if (env.HIVE_ROUTER_AUTH_MODE !== 'iam-oidc') return undefined;
-  markPasswordRelayDeprecated(context);
-  if (env.EMBERPATH_PASSWORD_RELAY) return undefined;
-  return context.json({
-    error: 'PASSWORD_RELAY_DISABLED',
-    message: 'Emberpath no longer relays Oathweave passwords. Sign in through Oathweave (HiveXUI) and confirm sensitive actions with POST /api/auth/step-up and a fresh Oathweave ID token.',
-    stepUp: '/api/auth/step-up',
-    docs: PASSWORD_RELAY_DOCS,
   }, 410);
 }
 
@@ -1223,8 +897,6 @@ function lastOperatorAuthentication(principal: AuthenticatedAdmin, now = Date.no
 async function attachAdminSessionAndEnforcePermission(context: AdminContext, next: Next): Promise<Response | void> {
   const pathname = normalizeAdminPath(rawRequestPathname(context.req.url));
   if (pathname === null) return context.json({ error: 'Invalid request path' }, 400);
-  const retired = passwordRelayRefusal(context, pathname);
-  if (retired) return retired;
   if (pathname === '/api/auth/login' || pathname === '/api/security/events') {
     await next();
     return;
@@ -1571,19 +1243,16 @@ async function buildMemoryConsoleData(requestId: string): Promise<Response> {
 }
 
 async function loadHiveActors(requestId: string): Promise<HiveActor[]> {
-  const [iamUsers, iamServiceAccounts, iamSystemUsers, memoryAgents, routerClientKeys, traces] = await Promise.all([
-    requestIamJson('users?limit=200', requestId).catch(() => null),
-    requestIamJson('service-accounts', requestId).catch(() => null),
-    requestIamJson('system-users', requestId).catch(() => null),
+  const [memoryAgents, routerClientKeys, traces] = await Promise.all([
     requestMemoryJson('/v1/agents', requestId).catch(() => null),
     prisma.clientApiKey.findMany({ orderBy: { updatedAt: 'desc' }, take: 200 }),
     prisma.trace.findMany({ orderBy: { createdAt: 'desc' }, take: 500, omit: traceExecutionColumns }),
   ]);
 
   return buildHiveActors({
-    iamUsers: extractArray(iamUsers, ['users', 'results', 'items']),
-    iamServiceAccounts: extractArray(iamServiceAccounts, ['serviceAccounts', 'service_accounts', 'results', 'items']),
-    iamSystemUsers: extractArray(iamSystemUsers, ['systemUsers', 'system_users', 'results', 'items']),
+    iamUsers: [],
+    iamServiceAccounts: [],
+    iamSystemUsers: [],
     memoryAgents: extractArray(memoryAgents, ['agents', 'results', 'items']),
     routerClientKeys: routerClientKeys.map((key) => sanitizeClientApiKey(key) as Record<string, unknown>),
     traces: traces as unknown as Record<string, unknown>[],
@@ -1626,110 +1295,8 @@ async function resolveActorLifecycleTargets(requestId: string, actorId: string):
   return binding ? { iamServiceAccountId: binding.iamId, routerClientKeyId: binding.routerKeyId, memoryAgentId: binding.memoryId } : identifiers;
 }
 
-function responseStep(service: string, action: string, status: number, body: unknown): Record<string, unknown> {
-  return {
-    service,
-    action,
-    status,
-    ok: status >= 200 && status < 300,
-    body,
-  };
-}
-
-async function createActor(context: AdminContext): Promise<Response> {
-  const body = actorCreateSchema.parse(await context.req.json());
-  await requireMemoryCredentialDeadline(context.get('requestId'));
-  const journal = actorJournal();
-  const lease = await actorJournalWrite(() => journal.holdEnrollment('enrollment:' + body.agentId));
-  try { return await createEnrolledActor(context, body, lease); }
-  finally { await actorJournalWrite(() => journal.release(lease)); }
-}
-
-async function requireMemoryCredentialDeadline(requestId: string): Promise<void> {
-  const capabilities = await requestMemoryJson('/v1/capabilities', requestId).catch(() => null);
-  if (actorIdentifier(capabilities, 'credential_expiry') !== 'absolute-deadline') throw new HTTPException(503, { message: 'This installation needs Memory absolute credential-deadline support before onboarding or rotation; deploy Memory before Router' });
-}
-
-async function createEnrolledActor(context: AdminContext, body: z.infer<typeof actorCreateSchema>, lease: ActorLease): Promise<Response> {
-  await prisma.actorEnrollment.updateMany({ where: { receiptExpiresAt: { lt: new Date() }, encryptedSecrets: { not: null } }, data: { encryptedSecrets: null, receiptExpiresAt: null } });
-  const user = context.get('adminUser')!;
-  const requestId = context.get('requestId');
-  if (body.scopes.some((scope) => scope.includes('*') || scope.startsWith('admin:'))) return context.json({ error: 'Use explicit non-admin Memory permissions for onboarding' }, 400);
-  const requestHash = digestText(JSON.stringify(body));
-  let enrollment = await prisma.actorEnrollment.upsert({ where: { actorId: body.agentId }, create: { actorId: body.agentId, ownerId: user.id, requestHash, requestJson: JSON.stringify(body), credentialExpiresAt: new Date(Date.now() + body.expiresHours * 3600_000) }, update: {} });
-  if (enrollment.requestHash !== requestHash || enrollment.ownerId !== user.id) return context.json({ error: 'Actor ID is already bound to another enrollment' }, 409);
-  if (enrollment.status === 'contained') return context.json({ error: 'This enrollment was contained by Disable; use a new actor ID for a new enrollment' }, 409);
-  const secrets: Record<string, string | null> = enrollment.encryptedSecrets && enrollment.receiptExpiresAt && enrollment.receiptExpiresAt > new Date() ? JSON.parse(decryptText(enrollment.encryptedSecrets)) : {};
-  const steps: Record<string, unknown>[] = [];
-  const persist = async (patch: { iamId?: string; routerKeyId?: string; memoryId?: string; status?: string }) => {
-    enrollment = await prisma.$transaction(async (transaction) => {
-      const locked = await transaction.$executeRaw`UPDATE ActorLifecycleLease SET leaseUntil = ${Date.now() + 120_000} WHERE bindingKey = ${lease.bindingKey} AND token = ${lease.token} AND leaseUntil > ${Date.now()}`;
-      if (!locked) throw new HTTPException(409, { message: 'Enrollment lease was lost; retry its durable state' });
-      return transaction.actorEnrollment.update({ where: { actorId: body.agentId }, data: { ...patch, encryptedSecrets: encryptText(JSON.stringify(secrets)), receiptExpiresAt: new Date(Date.now() + 900_000), leaseUntil: null } });
-    });
-  };
-  const operator = await iamCallerFor(context);
-  try {
-    if (!enrollment.iamId) {
-      const response = await requestIamServiceJson('service-accounts', requestId, { name: `hive-actor-${body.agentId}`, description: body.description, clientId: body.iamClientId, roleIds: body.roleIds, allowedIps: body.allowedIps, ...(enrollment.credentialExpiresAt ? { expiresAt: enrollment.credentialExpiresAt.toISOString() } : {}), operationId: digestText('actor:' + body.agentId + ':' + requestHash) }, 'POST', operator);
-      const id = actorIdentifier(response?.body, 'id');
-      if (!response || response.status >= 300 || !id) throw new Error('iam_enrollment_failed');
-      secrets.iamApiKey = actorIdentifier(response.body, 'apiKey');
-      if (!secrets.iamApiKey) { const rotation = await requestIamServiceJson(`service-accounts/${encodeURIComponent(id)}/rotate`, requestId, {}, 'POST', operator); secrets.iamApiKey = actorIdentifier(rotation?.body, 'apiKey'); if (!secrets.iamApiKey) throw new Error('iam_receipt_recovery_failed'); }
-      await persist({ iamId: id });
-    }
-    steps.push(responseStep('iam', 'service-account.enroll', 200, { id: enrollment.iamId }));
-    if (!enrollment.routerKeyId) {
-      const key = generateOpenAiStyleApiKey(); secrets.routerApiKey = key;
-      const id = `actor-key-${body.agentId}`;
-      await prisma.$transaction(async (transaction) => {
-        const locked = await transaction.$executeRaw`UPDATE ActorLifecycleLease SET leaseUntil = ${Date.now() + 120_000} WHERE bindingKey = ${lease.bindingKey} AND token = ${lease.token} AND leaseUntil > ${Date.now()}`;
-        if (!locked) throw new HTTPException(409, { message: 'Enrollment lease was lost; retry its durable state' });
-        await transaction.clientApiKey.create({ data: { id, name: body.displayName, keyPrefix: key.slice(0, 8), keyHash: hashValue(key), expiresAt: enrollment.credentialExpiresAt, metadataJson: JSON.stringify({ owner: body.displayName, actorId: body.agentId, host: body.hostLabel, scopes: ['models:read', 'inference:write'], iamServiceAccountId: enrollment.iamId, memoryAgentId: body.agentId, workspaceId: body.workspaceId, owningProject: body.owningProject, tracePrivacy: 'metadata-only' }) } });
-        await transaction.actorEnrollment.update({ where: { actorId: body.agentId }, data: { routerKeyId: id, encryptedSecrets: encryptText(JSON.stringify(secrets)), receiptExpiresAt: new Date(Date.now() + 900_000) } });
-      });
-      enrollment = (await prisma.actorEnrollment.findUniqueOrThrow({ where: { actorId: body.agentId } }));
-    }
-    steps.push(responseStep('router', 'client-key.enroll', 200, { id: enrollment.routerKeyId }));
-    if (!enrollment.memoryId) {
-      let memory: unknown;
-      try { memory = await requestMemoryJson('/v1/agents/register', requestId, { agent_id: body.agentId, display_name: body.displayName, description: body.description, token_scopes: body.scopes, workspace_ids: [body.workspaceId], expires_hours: body.expiresHours, expires_at: enrollment.credentialExpiresAt?.toISOString(), operation_id: requestHash }, 'POST'); }
-      catch { /* A prior request may have committed before the connection failed. */ }
-      secrets.memoryToken = actorIdentifier(memory, 'token');
-      if (!secrets.memoryToken) {
-        const existing = await requestMemoryJson(`/v1/agents/${encodeURIComponent(body.agentId)}`, requestId);
-        const metadata = existing && typeof existing === 'object' ? (existing as Record<string, unknown>).metadata : null;
-        if (actorIdentifier(metadata, 'operation_id') !== requestHash) throw new Error('memory_binding_unverified');
-        const issuance = await requestMemoryJson('/v1/auth/tokens', requestId, { agent_id: body.agentId, scopes: body.scopes, workspace_ids: [body.workspaceId], expires_hours: body.expiresHours, expires_at: enrollment.credentialExpiresAt?.toISOString(), rotate_previous: true }, 'POST');
-        secrets.memoryToken = actorIdentifier(issuance, 'token');
-      }
-      if (!secrets.memoryToken) throw new Error('memory_enrollment_failed');
-      await persist({ memoryId: body.agentId });
-    }
-    if (body.workspaceId !== 'default') {
-      const workspace = await requestMemoryJson('/v1/workspaces', requestId, { workspace_id: body.workspaceId, title: body.owningProject || body.workspaceId }, 'POST');
-      if (!workspace) throw new Error('workspace_enrollment_failed');
-      const membership = await requestMemoryJson(`/v1/workspaces/${encodeURIComponent(body.workspaceId)}/members/${encodeURIComponent(body.agentId)}`, requestId, { role: 'member', scopes: body.scopes }, 'PUT');
-      if (!membership) throw new Error('workspace_membership_failed');
-    }
-    steps.push(responseStep('memory', 'agent.enroll', 200, { id: enrollment.memoryId }));
-    await persist({ status: 'completed' });
-  } catch (error) {
-    await persist({ status: 'partial' });
-    steps.push({ service: 'enrollment', action: error instanceof Error && /^[a-z_]+$/.test(error.message) ? error.message : 'dependency_failed', status: 503, ok: false });
-  }
-  const identifiers = { iamServiceAccountId: enrollment.iamId, routerClientKeyId: enrollment.routerKeyId, memoryAgentId: enrollment.memoryId };
-  await recordAuditEvent({ actorType: 'admin-user', adminUserId: user.id, action: 'hive-actor.create', entityType: 'hive-actor', entityId: body.agentId, metadata: { identifiers, steps } });
-  const ok = enrollment.status === 'completed';
-  return context.json({ ok, actorId: body.agentId, identifiers, secrets, steps, receiptExpiresAt: enrollment.receiptExpiresAt, configuration: { installation: loadEnv().PUBLIC_ADMIN_URL, routerUrl: loadEnv().PUBLIC_API_URL, memoryUrl: loadEnv().HIVEMEM_PUBLIC_URL, workspaceId: body.workspaceId, agentId: body.agentId, routerApiKey: '<one-time secret>', memoryToken: '<one-time secret>' }, remediation: ok ? null : 'Capture returned credentials, then retry the unchanged enrollment to resume its missing steps.' }, ok ? 201 : 207);
-}
-
 async function disableActor(context: AdminContext): Promise<Response> {
-  return runActorLifecycle(context, 'disable');
-}
-
-async function rotateActor(context: AdminContext): Promise<Response> {
-  return runActorLifecycle(context, 'rotate');
+  return runActorLifecycle(context);
 }
 
 async function rotateClientKey(id: string): Promise<{ safeKey: Omit<ClientApiKey, 'keyHash'>; apiKey: string }> {
@@ -1740,13 +1307,11 @@ async function rotateClientKey(id: string): Promise<{ safeKey: Omit<ClientApiKey
   return { safeKey: sanitizeClientApiKey(updated), apiKey };
 }
 
-async function runActorLifecycle(context: AdminContext, action: 'rotate' | 'disable'): Promise<Response> {
-  // Rotation needs Oathweave (its route is refused with the bridge off); disable contains locally.
-  const bridgeOff = iamBridgeOff();
+async function runActorLifecycle(context: AdminContext): Promise<Response> {
+  const action = "disable";
   const user = context.get('adminUser')!;
   const requestId = context.get('requestId');
   const actorId = getParamId(context);
-  const operator = await iamCallerFor(context);
   const body = actorLifecycleSchema.parse(await context.req.json().catch(() => ({})));
   const identifiers = await resolveActorLifecycleTargets(requestId, actorId);
   const enrollment = await prisma.actorEnrollment.findFirst({ where: { OR: [
@@ -1755,7 +1320,6 @@ async function runActorLifecycle(context: AdminContext, action: 'rotate' | 'disa
     { iamId: actorIdentifier(identifiers, 'iamServiceAccountId') ?? '__none__' },
     { memoryId: actorIdentifier(identifiers, 'memoryAgentId') ?? '__none__' },
   ] } });
-  const enrollmentPolicy = enrollment ? actorCreateSchema.safeParse(JSON.parse(enrollment.requestJson)) : null;
   const targets = [
     { key: 'iamUserId', service: 'iam', action: 'user.disable' },
     { key: 'iamServiceAccountId', service: 'iam', action: 'service-account.' + action },
@@ -1763,12 +1327,9 @@ async function runActorLifecycle(context: AdminContext, action: 'rotate' | 'disa
     { key: 'memoryAgentId', service: 'memory', action: 'agent.' + action },
   ].flatMap((target) => {
     const id = actorIdentifier(identifiers, target.key);
-    return id && !(action === 'rotate' && target.key === 'iamUserId') ? [{ ...target, id }] : [];
+    return id ? [{ ...target, id }] : [];
   });
   if (!targets.length) return context.json({ ok: false, error: 'No linked resources support this operation' }, 404);
-  if (action === 'rotate' && (enrollment?.status === 'contained' || (enrollment?.credentialExpiresAt && enrollment.credentialExpiresAt.getTime() <= Date.now()))) return context.json({ error: 'Contained or expired enrollments cannot rotate; create a new explicitly scoped enrollment' }, 409);
-  if (action === 'rotate' && actorIdentifier(identifiers, 'memoryAgentId') && !enrollmentPolicy?.success) return context.json({ error: 'Legacy Memory rotation requires a reviewed explicit permission/workspace policy; use service-specific issuance with that policy' }, 409);
-  if (action === 'rotate' && actorIdentifier(identifiers, 'memoryAgentId')) await requireMemoryCredentialDeadline(requestId);
   const bindingIds = Object.entries(identifiers).filter(([key]) => ['iamUserId', 'iamServiceAccountId', 'routerClientKeyId', 'memoryAgentId'].includes(key)).sort(([a], [b]) => a.localeCompare(b));
   const bindingKey = enrollment ? 'enrollment:' + enrollment.actorId : 'resources:' + digestText(JSON.stringify(bindingIds));
   const journal = actorJournal();
@@ -1777,13 +1338,13 @@ async function runActorLifecycle(context: AdminContext, action: 'rotate' | 'disa
   if (run.lease) {
     try {
       if (enrollment) await checkpoint((database) => {
-        database.prepare('UPDATE ActorEnrollment SET encryptedSecrets = NULL, receiptExpiresAt = NULL, status = ?, updatedAt = ? WHERE actorId = ?').run(action === 'disable' ? 'contained' : enrollment.status, Date.now(), enrollment.actorId);
+        database.prepare('UPDATE ActorEnrollment SET encryptedSecrets = NULL, receiptExpiresAt = NULL, status = ?, updatedAt = ? WHERE actorId = ?').run("contained", Date.now(), enrollment.actorId);
       });
       for (const target of targets) {
         if (run.steps[target.key]?.ok) continue;
         // With the bridge off the Oathweave steps are recorded as skipped, never sent; the router
         // key and HiveMem steps still run, so an actor can be contained without Oathweave.
-        if (target.service === 'iam' && bridgeOff) {
+        if (target.service === 'iam') {
           run.steps[target.key] = { service: target.service, action: target.action, resourceId: target.id, status: 410, ok: false, skipped: 'IAM_BRIDGE_DISABLED', attempts: run.steps[target.key]?.attempts ?? 0 };
           await checkpoint();
           continue;
@@ -1795,39 +1356,16 @@ async function runActorLifecycle(context: AdminContext, action: 'rotate' | 'disa
         await checkpoint();
         try {
           if (target.key === 'routerClientKeyId') {
-            const key = action === 'rotate' ? generateOpenAiStyleApiKey() : null;
-            if (key) run.secrets.routerApiKey = key;
             step.ok = true; step.status = 200;
             await checkpoint((database) => {
-              const changed = key
-                ? database.prepare('UPDATE ClientApiKey SET keyPrefix = ?, keyHash = ?, lastUsedAt = NULL, updatedAt = ? WHERE id = ?').run(key.slice(0, 8), hashValue(key), Date.now(), target.id)
-                : database.prepare('UPDATE ClientApiKey SET enabled = 0, updatedAt = ? WHERE id = ?').run(Date.now(), target.id);
+              const changed = database.prepare("UPDATE ClientApiKey SET enabled = 0, updatedAt = ? WHERE id = ?").run(Date.now(), target.id);
               if (!changed.changes) throw new Error('Router key no longer exists');
             });
-          } else if (target.service === 'iam') {
-            const path = target.key === 'iamUserId' ? 'users/' : 'service-accounts/';
-            const response = await requestIamServiceJson(path + encodeURIComponent(target.id) + (action === 'rotate' ? '/rotate' : ''), requestId, action === 'rotate' ? {} : { active: false }, action === 'rotate' ? 'POST' : 'PATCH', operator);
-            step.status = response?.status ?? 503;
-            step.ok = step.status >= 200 && step.status < 300;
-            if (action === 'rotate') {
-              const key = actorIdentifier(response?.body, 'apiKey');
-              if (step.ok && key) run.secrets.iamApiKey = key;
-              else { step.ok = false; step.status = 502; }
-            }
           } else {
-            const policy = enrollmentPolicy?.success ? enrollmentPolicy.data : null;
-            const payload = action === 'disable'
-              ? await requestMemoryJson('/v1/agents/' + encodeURIComponent(target.id), requestId, { active: false }, 'PATCH')
-              : await requestMemoryJson('/v1/auth/tokens', requestId, { agent_id: target.id, scopes: policy?.scopes ?? DEFAULT_MEMORY_AGENT_SCOPES, workspace_ids: [policy?.workspaceId ?? 'default'], rotate_previous: true, expires_hours: policy?.expiresHours ?? 24, expires_at: enrollment?.credentialExpiresAt?.toISOString() }, 'POST');
+            const payload = await requestMemoryJson("/v1/agents/" + encodeURIComponent(target.id), requestId, { active: false }, "PATCH");
             step.ok = Boolean(payload); step.status = payload ? 200 : 503;
-            if (action === 'rotate') {
-              const token = actorIdentifier(payload, 'token');
-              if (step.ok && token) run.secrets.memoryToken = token;
-              else { step.ok = false; step.status = 502; }
-            }
           }
         } catch { step.ok = false; step.status = 503; }
-        if (!step.ok && target.key === 'routerClientKeyId') delete run.secrets.routerApiKey;
         await checkpoint();
       }
       run.operation.status = targets.every((target) => run.steps[target.key]?.ok || run.steps[target.key]?.skipped) ? 'completed' : 'partial';
@@ -1844,7 +1382,7 @@ async function runActorLifecycle(context: AdminContext, action: 'rotate' | 'disa
 }
 
 async function listHiveIncidents(requestId: string): Promise<Response> {
-  const [traces, routerAudit, iamAudit] = await Promise.all([
+  const [traces, routerAudit] = await Promise.all([
     prisma.trace.findMany({
       orderBy: { createdAt: 'desc' },
       take: 200,
@@ -1856,7 +1394,6 @@ async function listHiveIncidents(requestId: string): Promise<Response> {
       take: 200,
       include: { adminUser: true },
     }),
-    requestIamJson('audit?limit=100', requestId).catch(() => null),
   ]);
 
   const incidents = buildIncidentTimeline({
@@ -1868,7 +1405,7 @@ async function listHiveIncidents(requestId: string): Promise<Response> {
       ...event,
       adminUser: event.adminUser ? sanitizeAdminUser(event.adminUser) : null,
     })) as unknown as Record<string, unknown>[],
-    iamAudit: extractArray(iamAudit, ['events', 'results', 'items']),
+    iamAudit: [],
   });
 
   return Response.json({ data: incidents });
@@ -1941,7 +1478,7 @@ export function createAdminApp(dependencies: AdminAppDependencies = {}): Hono<{ 
     });
   });
   app.all('/dashboard/*', proxyHiveMemRequest);
-  app.all('/api/iam/*', requireAdminAuth, proxyIamRequest);
+  app.all('/api/iam/*', requireAdminAuth, iamBridgeRefusal);
 
   app.get('/health', (context) => context.json({ ...metadata(releasePackageRoot), status: 'ok', plane: 'admin', capabilities: SERVICE_CAPABILITIES }));
   app.get('/health/dependencies', async (context) => {
@@ -1965,8 +1502,7 @@ export function createAdminApp(dependencies: AdminAppDependencies = {}): Hono<{ 
       return context.json({ error: 'Too many failed login attempts. Try again later.' }, 429);
     }
 
-    const principal = await authenticateAdmin(body.username, body.password, { mfaCode: body.mfaCode, clientIp });
-    if (isMfaRequired(principal)) return mfaRequiredResponse(context, principal.methods);
+    const principal = await authenticateAdmin(body.username, body.password);
     if (!principal) {
       loginThrottle.recordFailure(body.username, clientIp);
       return context.json({ error: 'Invalid credentials' }, 401);
@@ -1984,15 +1520,17 @@ export function createAdminApp(dependencies: AdminAppDependencies = {}): Hono<{ 
   });
 
   app.post('/api/auth/reauthenticate', requireAdminAuth, async (context) => {
+    if (context.get("adminPrincipal")?.authMode !== "os") {
+      return context.json({ error: "PASSWORD_RELAY_DISABLED", stepUp: "/api/auth/step-up" }, 410);
+    }
     const current = context.get('adminUser');
-    const input = z.object({ password: z.string().min(1).max(1024), mfaCode: mfaCodeSchema }).parse(await context.req.json());
+    const input = z.object({ password: z.string().min(1).max(1024) }).parse(await context.req.json());
     const clientIp = await requestClientIp(context);
     const throttleUser = current?.username ?? '';
     if (reauthThrottle.isLocked(throttleUser, clientIp)) {
       return context.json({ error: 'Too many failed reauthentication attempts. Try again later.' }, 429);
     }
-    const principal = current ? await authenticateAdmin(current.username, input.password, { mfaCode: input.mfaCode, clientIp }) : null;
-    if (isMfaRequired(principal)) return mfaRequiredResponse(context, principal.methods);
+    const principal = current ? await authenticateAdmin(current.username, input.password) : null;
     if (!principal) {
       reauthThrottle.recordFailure(throttleUser, clientIp);
       return context.json({ error: 'Reauthentication failed' }, 401);
@@ -2115,14 +1653,14 @@ export function createAdminApp(dependencies: AdminAppDependencies = {}): Hono<{ 
     } catch { return context.json({ configured: true, ready: false, error: 'Skills registry is unavailable', sampledAt: new Date().toISOString() }, 503); }
   });
   app.get('/api/hive/actors', requireAdminAuth, async (context) => listHiveActors(context.get('requestId')));
-  app.post('/api/hive/actors', requireAdminAuth, requireIamBridge, createActor);
+  app.post('/api/hive/actors', requireAdminAuth, iamBridgeRefusal);
   app.delete('/api/hive/actors/:id/receipt', requireAdminAuth, async (context) => { await prisma.actorEnrollment.updateMany({ where: { actorId: getParamId(context), ownerId: context.get('adminUser')!.id }, data: { encryptedSecrets: null, receiptExpiresAt: null } }); return context.json({ ok: true }); });
   app.delete('/api/hive/actors/:id/operations/:operationId/receipt', requireAdminAuth, async (context) => {
     await actorJournalWrite(() => actorJournal().acknowledge(z.guid().parse(context.req.param('operationId')), context.get('adminUser')!.id));
     return context.json({ ok: true });
   });
   app.post('/api/hive/actors/:id/disable', requireAdminAuth, disableActor);
-  app.post('/api/hive/actors/:id/rotate', requireAdminAuth, requireIamBridge, rotateActor);
+  app.post('/api/hive/actors/:id/rotate', requireAdminAuth, iamBridgeRefusal);
   app.get('/api/hive/incidents', requireAdminAuth, async (context) => listHiveIncidents(context.get('requestId')));
   app.get('/api/memory/dashboard-data', requireAdminAuth, async (context) => buildMemoryConsoleData(context.get('requestId')));
   app.get('/api/memory/search', requireAdminAuth, async (context) => {

@@ -46,14 +46,13 @@ describe('hive-router check', () => {
     expect(report.checks.find((check) => check.name === 'auth-mode')?.message).toMatch(/pamtester/u);
   });
 
-  it('requires a reachable IAM in iam-oidc mode but only warns for HiveMem', async () => {
+  it('warns when optional services cannot be reached', async () => {
     const probed: string[] = [];
     const report = await runChecks({
       source: {
         HIVE_ROUTER_SECRET: secret,
         HIVE_HOME: home,
-        HIVE_ROUTER_AUTH_MODE: 'iam-oidc',
-        HIVE_ROUTER_IAM_CLIENT_SECRET: 'iam-client-secret-0123456789abcdef',
+        HIVE_ROUTER_OS_AUTH_COMMAND: '/bin/false',
         HIVE_IAM_INTERNAL_URL: 'https://127.0.0.1:4200',
         HIVEMEM_INTERNAL_URL: 'http://127.0.0.1:18790',
         HIVE_ROUTER_MEMORY_PROXY_TOKEN: 'memory-token-0123456789',
@@ -67,9 +66,8 @@ describe('hive-router check', () => {
     });
 
     expect(probed).toEqual(['https://127.0.0.1:4200/api/v1/health/ready', 'http://127.0.0.1:18790/v1/health/ready']);
-    expect(report.checks.find((check) => check.name === 'iam')?.status).toBe('fail');
+    expect(report.checks.find((check) => check.name === 'iam')?.status).toBe('warn');
     expect(report.checks.find((check) => check.name === 'memory')?.status).toBe('warn');
-    expect(report.ok).toBe(false);
   });
 
   it('reports which HiveMem credential is used and warns before a static token expires', async () => {

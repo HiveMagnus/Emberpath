@@ -135,3 +135,15 @@ describe('admin read access control', () => {
     expect(JSON.stringify(body)).not.toContain('ciphertext');
   });
 });
+
+it('never upgrades an old browser session using a local account password', async () => {
+  mockSession();
+  try {
+    const response = await createAdminApp().request('/api/auth/reauthenticate', {
+      method: 'POST', headers: { cookie: await sessionCookie(['*']), 'content-type': 'application/json' },
+      body: JSON.stringify({ password: 'fixture' }),
+    });
+    expect(response.status).toBe(410);
+    expect(await response.json()).toMatchObject({ stepUp: '/api/auth/step-up' });
+  } finally { vi.restoreAllMocks(); }
+});

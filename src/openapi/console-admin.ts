@@ -99,21 +99,19 @@ export function consoleAdminOpenApi() {
   paths['/api/auth/step-up'] = {post: {operationId: 'stepUpWithIdToken', summary: 'Confirm a recent sign-in with a fresh Oathweave ID token',
     description: 'Send the ID token of a fresh Oathweave authorization (prompt=login or max_age, PKCE, the nonce of POST /api/auth/step-up/challenge) issued to a client in EMBERPATH_STEP_UP_AUDIENCES (default hivexui-emberpath). '
       + 'Emberpath verifies the signature, issuer (OATHWEAVE_ISSUER), audience, lifetime, the challenge nonce (single use), that sub and sid are the caller\'s, and that auth_time is within EMBERPATH_STEP_UP_MAX_AGE_SECONDS (default 300) and not before the challenge. '
-      + 'Credential, identity and policy writes of this session then count from that auth_time for EMBERPATH_RECENT_AUTH_SECONDS (default 900, 15 minutes): under /api/client-keys, /api/hive/actors and /api/hive/upgrades, and the IAM proxy\'s /api/iam/clients, roles, password-policy, users, service-accounts, system-users, groups and enrollments; without one they answer 403 STEP_UP_REQUIRED. '
+      + 'Credential, identity and policy writes of this session then count from that auth_time for EMBERPATH_RECENT_AUTH_SECONDS (default 900, 15 minutes): under /api/client-keys, /api/hive/actors and /api/hive/upgrades; without one they answer 403 STEP_UP_REQUIRED. '
       + 'Session and token revocation and reads never need a step-up. No password is accepted.',
     security, requestBody: {required: true, content: json({type: 'object', required: ['idToken'], additionalProperties: false, properties: {idToken: {type: 'string', minLength: 1, maxLength: 16384}}})},
     responses: {'200': {description: 'Step-up recorded', content: json({type: 'object', required: ['ok', 'authTime', 'recentUntil'], properties: {ok: {const: true}, authTime: {type: 'string', format: 'date-time'}, recentUntil: {type: 'string', format: 'date-time'}}})},
       '400': {description: 'No ID token in the body (REAUTH_REQUIRED)'}, '401': stepUpError, '503': {description: 'Oathweave is not configured (STEP_UP_UNAVAILABLE) or its keys are unavailable (REAUTH_UNAVAILABLE)'}}}};
-  const retired = {'410': {description: 'In iam-oidc mode, gone unless EMBERPATH_PASSWORD_RELAY=true: error PASSWORD_RELAY_DISABLED, with stepUp and docs links'}};
-  const deprecation = {Deprecation: {description: 'RFC 9745 deprecation date', schema: {type: 'string'}}, Sunset: {description: 'RFC 8594 sunset date', schema: {type: 'string'}}};
-  paths['/api/auth/login'] = {post: {operationId: 'passwordSignIn', summary: 'Password sign-in: OS (PAM) mode; the iam-oidc Oathweave relay is deprecated',
-    description: 'OS mode (HIVE_ROUTER_AUTH_MODE=os) checks the OS password through PAM and is unchanged. In iam-oidc mode this relayed the password to Oathweave: that relay is deprecated (Deprecation and Sunset headers), off by default (410 Gone) and removed in the next major; EMBERPATH_PASSWORD_RELAY=true keeps it for now. Sign in through Oathweave instead.',
-    requestBody: {required: true, content: json({type: 'object', required: ['username', 'password'], properties: {username: {type: 'string'}, password: {type: 'string'}, mfaCode: {type: 'string'}}})},
-    responses: {'200': {description: 'Signed in', headers: deprecation}, '401': {description: 'Invalid credentials or MFA_REQUIRED'}, ...retired}}};
-  paths['/api/auth/reauthenticate'] = {post: {operationId: 'passwordReauthenticate', summary: 'Confirm the password of an admin session: OS mode; the iam-oidc relay is deprecated',
-    description: 'As POST /api/auth/login: unchanged in OS mode; in iam-oidc mode deprecated, 410 Gone unless EMBERPATH_PASSWORD_RELAY=true, removed in the next major. Use POST /api/auth/step-up instead.', security: [{adminSession: []}],
-    requestBody: {required: true, content: json({type: 'object', required: ['password'], properties: {password: {type: 'string'}, mfaCode: {type: 'string'}}})},
-    responses: {'200': {description: 'Re-authenticated', headers: deprecation}, '401': {description: 'Re-authentication failed or MFA_REQUIRED'}, ...retired}}};
+  paths['/api/auth/login'] = {post: {operationId: 'passwordSignIn', summary: 'Local OS password sign-in',
+    description: 'Checks local credentials. For Oathweave use browser authorization.',
+    requestBody: {required: true, content: json({type: 'object', required: ['username', 'password'], properties: {username: {type: 'string'}, password: {type: 'string'}}})},
+    responses: {'200': {description: 'Signed in'}, '401': {description: 'Invalid credentials'}}}};
+  paths['/api/auth/reauthenticate'] = {post: {operationId: 'passwordReauthenticate', summary: 'Confirm a local password',
+    description: 'Use a fresh Oathweave ID token at the step-up endpoint for linked sessions.',
+    requestBody: {required: true, content: json({type: 'object', required: ['password'], properties: {password: {type: 'string'}}})},
+    responses: {'200': {description: 'Re-authenticated'}, '401': {description: 'Re-authentication failed'}}}};
   paths['/api/auth/me'] = {get: {operationId: 'readAuthenticatedPrincipal', summary: 'Read this authenticated product principal and permissions', security, responses: {'200': {description: 'Public product principal without credential storage', content: json(ref('AdminMe'))}, '401': errors['401']}}};
   return {paths, schemas};
 }

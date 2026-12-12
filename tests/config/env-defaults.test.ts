@@ -17,7 +17,6 @@ describe('environment defaults for a fresh install', () => {
     expect(env.PUBLIC_ADMIN_URL).toBe('http://localhost:9443');
     expect(env.HIVE_UI_PUBLIC_URL).toBe('http://localhost:9443');
     expect(env.HIVE_IAM_PUBLIC_URL).toBe('http://localhost:9443/iam');
-    expect(env.HIVE_ROUTER_IAM_REDIRECT_URI).toBe('http://localhost:9443/api/auth/oidc/callback');
   });
 
   it('keeps explicit deployment values unchanged', () => {
@@ -167,10 +166,9 @@ describe('configuration errors', () => {
       .toEqual(['EMBERPATH_HIVEMEM_TOKEN_URL']);
   });
 
-  it('refuses a plain-HTTP Oathweave base URL off loopback when the Router client secret is set', () => {
+  it('rejects an obsolete client secret without echoing it', () => {
     const { problems } = inspectEnv({ HIVE_ROUTER_SECRET: secret, ...iamClient, HIVE_IAM_INTERNAL_URL: 'http://oathweave:4200' });
-    expect(problems.map((problem) => problem.variable)).toEqual(['HIVE_IAM_INTERNAL_URL']);
-    expect(problems[0]?.message).toMatch(/^HIVE_IAM_INTERNAL_URL must use HTTPS .* while HIVE_ROUTER_IAM_CLIENT_SECRET is set/u);
+    expect(problems.map((problem) => problem.variable)).toEqual(['HIVE_ROUTER_IAM_CLIENT_SECRET']);
     expect(problems[0]?.message).not.toContain(iamClient.HIVE_ROUTER_IAM_CLIENT_SECRET);
     // Without a client secret nothing secret is sent there, so the URL is not checked.
     expect(inspectEnv({ HIVE_ROUTER_SECRET: secret, HIVE_IAM_INTERNAL_URL: 'http://oathweave:4200' }).problems).toEqual([]);
@@ -178,15 +176,14 @@ describe('configuration errors', () => {
 
   it('refuses plain HTTP on loopback too, including the default Oathweave URL, once a client secret is set', () => {
     for (const url of [undefined, 'http://127.0.0.1:4200', 'http://localhost:4200', 'http://[::1]:4200']) {
-      const source = { HIVE_ROUTER_SECRET: secret, ...hiveMemClient, ...iamClient, ...(url ? { HIVE_IAM_INTERNAL_URL: url } : {}) };
+      const source = { HIVE_ROUTER_SECRET: secret, ...hiveMemClient, ...(url ? { HIVE_IAM_INTERNAL_URL: url } : {}) };
       const { env, problems } = inspectEnv(source);
       expect(env, String(url)).toBeNull();
-      expect(problems.map((problem) => problem.variable), String(url)).toEqual(['EMBERPATH_HIVEMEM_TOKEN_URL', 'HIVE_IAM_INTERNAL_URL']);
-      expect(problems[1]?.message).toMatch(/^HIVE_IAM_INTERNAL_URL must use HTTPS \(plain HTTP is refused, also on a loopback address/u);
+      expect(problems.map((problem) => problem.variable), String(url)).toEqual(['EMBERPATH_HIVEMEM_TOKEN_URL']);
     }
     // Without a client secret nothing secret is sent, so the loopback default still starts.
     expect(inspectEnv({ HIVE_ROUTER_SECRET: secret }).problems).toEqual([]);
-    expect(inspectEnv({ HIVE_ROUTER_SECRET: secret, ...hiveMemClient, ...iamClient, HIVE_IAM_INTERNAL_URL: 'https://127.0.0.1:4200' }).problems).toEqual([]);
+    expect(inspectEnv({ HIVE_ROUTER_SECRET: secret, ...hiveMemClient, HIVE_IAM_INTERNAL_URL: 'https://127.0.0.1:4200' }).problems).toEqual([]);
   });
 
   it('accepts the Hive suite configuration: HTTPS Oathweave on the suite network with the suite CA', () => {
@@ -201,8 +198,6 @@ describe('configuration errors', () => {
       HIVE_ROUTER_IAM_CA_CERT_PATH: existing,
       HIVEMEM_INTERNAL_URL: 'https://hivemem:18790',
       HIVEMEM_CA_CERT_PATH: existing,
-      HIVE_ROUTER_AUTH_MODE: 'iam-oidc',
-      ...iamClient,
       ...hiveMemClient,
       EMBERPATH_HIVEMEM_TOKEN_URL: 'https://oathweave:4200/api/v1/oauth/token',
     });
@@ -211,10 +206,10 @@ describe('configuration errors', () => {
 });
 
 describe('suite v4 settings: OATHWEAVE_AUDIENCE and EMBERPATH_IAM_BRIDGE', () => {
-  it('default to today\'s behaviour when unset', () => {
+  it('disables the proxy by default', () => {
     const env = parseEnv({ HIVE_ROUTER_SECRET: secret });
     expect(env.OATHWEAVE_AUDIENCE).toBe('emberpath');
-    expect(env.EMBERPATH_IAM_BRIDGE).toBe('legacy');
+    expect(env.EMBERPATH_IAM_BRIDGE).toBe('off');
     expect(parseEnv({ HIVE_ROUTER_SECRET: secret, OATHWEAVE_AUDIENCE: '  ' }).OATHWEAVE_AUDIENCE).toBe('emberpath');
   });
 
@@ -233,20 +228,16 @@ describe('suite v4 settings: OATHWEAVE_AUDIENCE and EMBERPATH_IAM_BRIDGE', () =>
     }
   });
 
-  it('accept only legacy or off for the bridge', () => {
+  it('accept only off for the bridge', () => {
     expect(parseEnv({ HIVE_ROUTER_SECRET: secret, EMBERPATH_IAM_BRIDGE: 'off' }).EMBERPATH_IAM_BRIDGE).toBe('off');
-    const { problems } = inspectEnv({ HIVE_ROUTER_SECRET: secret, EMBERPATH_IAM_BRIDGE: 'none' });
+    const { problems } = inspectEnv({ HIVE_ROUTER_SECRET: secret, EMBERPATH_IAM_BRIDGE: 'legacy' });
     expect(problems.map((problem) => problem.variable)).toEqual(['EMBERPATH_IAM_BRIDGE']);
   });
 
   it('refuse iam-oidc sign-in and the Router client secret with the bridge off', () => {
     const iamOidc = { HIVE_ROUTER_SECRET: secret, HIVE_ROUTER_AUTH_MODE: 'iam-oidc', HIVE_IAM_INTERNAL_URL: 'https://oathweave:4200', HIVE_ROUTER_IAM_CLIENT_SECRET: 'fake-iam-client-secret-0123456789abcdef' };
-    expect(inspectEnv(iamOidc).problems).toEqual([]);
-    expect(inspectEnv({ ...iamOidc, EMBERPATH_IAM_BRIDGE: 'legacy' }).problems).toEqual([]);
-    const off = inspectEnv({ ...iamOidc, EMBERPATH_IAM_BRIDGE: 'off' });
-    expect(off.env).toBeNull();
-    expect(off.problems.map((problem) => problem.variable)).toEqual(['HIVE_ROUTER_AUTH_MODE', 'HIVE_ROUTER_IAM_CLIENT_SECRET']);
-    expect(off.problems[1]?.message).not.toContain('fake-iam-client-secret');
+    expect(inspectEnv(iamOidc).env).toBeNull();
+    expect(inspectEnv({ HIVE_ROUTER_SECRET: secret, EMBERPATH_PASSWORD_RELAY: 'true' }).env).toBeNull();
     const secretOnly = inspectEnv({ HIVE_ROUTER_SECRET: secret, HIVE_IAM_INTERNAL_URL: 'https://oathweave:4200', HIVE_ROUTER_IAM_CLIENT_SECRET: 'fake-iam-client-secret-0123456789abcdef', EMBERPATH_IAM_BRIDGE: 'off' });
     expect(secretOnly.problems.map((problem) => problem.variable)).toEqual(['HIVE_ROUTER_IAM_CLIENT_SECRET']);
     expect(inspectEnv({ HIVE_ROUTER_SECRET: secret, EMBERPATH_IAM_BRIDGE: 'off' }).problems).toEqual([]);
@@ -292,6 +283,6 @@ describe('env-schema document', () => {
       }),
     ]);
     const iam = buildEnvSchemaDocument().dependencies.find((dependency) => dependency.service === 'iam');
-    expect(iam?.sharedSecrets).toEqual([{ name: 'HIVE_ROUTER_IAM_CLIENT_SECRET', peerEnv: 'SEED_HIVE_ROUTER_CLIENT_SECRET' }]);
+    expect(iam?.sharedSecrets).toEqual([]);
   });
 });
