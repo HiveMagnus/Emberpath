@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The README and AGENTS.md name the published image, `ghcr.io/hivemagnus/emberpath`, and say that
+  Hive 4 installs Emberpath on each Agent server.
+
 ## [2.15.0] - 2026-12-11
 
 - An assigned Ops user can administer a linked Agent server within their exact router permissions
