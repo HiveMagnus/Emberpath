@@ -5,6 +5,10 @@
 - The README and AGENTS.md name the published image, `ghcr.io/hivemagnus/emberpath`, and say that
   Hive 4 installs Emberpath on each Agent server.
 
+## [2.16.0] - 2026-12-12
+
+- Retire the Oathweave admin proxy, password relay and actor enrollment and rotation. Remove gateway client secrets and use browser authorization before upgrading. Disable still contains local keys and linked memory agents. Disable the identity separately in Oathweave.
+
 ## [2.15.0] - 2026-12-11
 
 - An assigned Ops user can administer a linked Agent server within their exact router permissions

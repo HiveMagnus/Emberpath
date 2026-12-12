@@ -8,9 +8,7 @@ import { configuredOathweaveVerifier, linkedLocalId, parseAccountLinks, type Oat
 import { audienceServerId, oathweaveAudience } from './oathweave-audience.js';
 import { loadEnv } from '../config/env.js';
 import { expandAdminPermissions } from './admin-permissions.js';
-import { authenticateIamOidcUser, endIamOperatorSession, type IamMfaRequired, type IamOperatorSession, type IamSignInOptions } from './iam-oidc.js';
-import { forgetOperatorSubject, rememberOperatorSubject } from './iam-operator-token.js';
-import { EXTERNALLY_MANAGED_PASSWORD_HASH, authenticateOsUser, isAllowedAdminUser } from './os-auth.js';
+import { EXTERNALLY_MANAGED_PASSWORD_HASH, authenticateOsUser } from './os-auth.js';
 import { prisma } from '../storage/client.js';
 import type { AppVariables } from '../types/app.js';
 
@@ -48,20 +46,10 @@ export interface AuthenticatedAdmin {
   authenticatedAt?: number;
   /** Direct resource credentials cannot invoke retained suite proxy/coordinator APIs. */
   resourceAuthorization?: boolean;
-  /**
-   * Only on the result of a fresh iam-oidc sign-in: the Oathweave session it opened.
-   * `createAdminSession` keeps it on the server for the admin session it creates.
-   */
-  iamOperatorSession?: IamOperatorSession;
 }
 
 function getJwtSecret(): Uint8Array {
   return new TextEncoder().encode(loadEnv().HIVE_ROUTER_SECRET);
-}
-
-/** End an Oathweave session nobody will use; never lets a sign-in or sign-out fail. */
-function endOperatorSession(session: IamOperatorSession): void {
-  void endIamOperatorSession(session).catch(() => undefined);
 }
 
 
@@ -78,9 +66,6 @@ export async function createAdminSession(principal: AuthenticatedAdmin, context:
       userAgent: context.req.header('user-agent') ?? null,
     },
   });
-  // The operator's Oathweave session stays on the server, tied to this admin session and never
-  // in the cookie. Identity administration exchanges it for a token that acts for this person.
-  if (principal.iamOperatorSession) rememberOperatorSubject(sessionId, principal.iamOperatorSession, expiresAt.getTime(), endOperatorSession);
 
   const permissions = expandAdminPermissions(principal.authMode, principal.roles, principal.permissions);
   const token = await new SignJWT({ sid: sessionId, username: principal.user.username, roles: principal.roles, permissions, authMode: principal.authMode, ...(principal.iamSubject ? { iamSub: principal.iamSubject } : {}) })
@@ -110,8 +95,6 @@ export async function destroyAdminSession(context: Context<{ Variables: AppVaria
           where: { sessionId },
           data: { revokedAt: new Date() },
         });
-        const operatorSession = forgetOperatorSubject(sessionId);
-        if (operatorSession) endOperatorSession(operatorSession);
       }
     } catch {
       // Ignore invalid cookies during logout.
@@ -121,48 +104,11 @@ export async function destroyAdminSession(context: Context<{ Variables: AppVaria
   deleteCookie(context, SESSION_COOKIE, { path: '/' });
 }
 
-export function isMfaRequired(result: AuthenticatedAdmin | IamMfaRequired | null): result is IamMfaRequired {
-  return result !== null && 'mfaRequired' in result;
-}
-
 export async function authenticateAdmin(
   username: string,
   password: string,
-  options: IamSignInOptions = {},
-): Promise<AuthenticatedAdmin | IamMfaRequired | null> {
+): Promise<AuthenticatedAdmin | null> {
   if (configuredAgentServer()) return null;
-  const env = loadEnv();
-  if (env.HIVE_ROUTER_AUTH_MODE === 'iam-oidc') {
-    const iamUser = await authenticateIamOidcUser(username, password, env, { ...options, keepSession: true });
-    if (iamUser && 'mfaRequired' in iamUser) {
-      // Only the allowlist decides who may continue; do not reveal more to anyone else.
-      return isAllowedAdminUser(username) ? iamUser : null;
-    }
-    if (!iamUser || !isAllowedAdminUser(iamUser.username)) {
-      if (iamUser?.operatorSession) endOperatorSession(iamUser.operatorSession);
-      return null;
-    }
-
-    const user = await prisma.adminUser.upsert({
-      where: { username: iamUser.username },
-      update: {
-        displayName: iamUser.displayName,
-      },
-      create: {
-        username: iamUser.username,
-        displayName: iamUser.displayName,
-        passwordHash: EXTERNALLY_MANAGED_PASSWORD_HASH,
-      },
-    });
-    return {
-      user,
-      roles: iamUser.roles,
-      permissions: expandAdminPermissions('iam-oidc', iamUser.roles, iamUser.permissions),
-      authMode: 'iam-oidc',
-      iamSubject: iamUser.subject,
-      ...(iamUser.operatorSession ? { iamOperatorSession: iamUser.operatorSession } : {}),
-    };
-  }
 
   if (!(await authenticateOsUser(username, password))) {
     return null;
@@ -251,16 +197,17 @@ export async function verifyAdminSession(
 
     const roles = Array.isArray(verified.payload.roles) ? verified.payload.roles.filter((role): role is string => typeof role === 'string') : [];
     const permissions = Array.isArray(verified.payload.permissions) ? verified.payload.permissions.filter((permission): permission is string => typeof permission === 'string') : [];
-    const authMode = verified.payload.authMode === 'iam-oidc' ? 'iam-oidc' : 'os';
-    const iamSubject = authMode === 'iam-oidc' && typeof verified.payload.iamSub === 'string' ? verified.payload.iamSub : undefined;
+    // Preserve permission ceilings on unexpired sessions issued before retirement.
+    const authMode = verified.payload.authMode === "iam-oidc" ? "iam-oidc" : "os";
+    const iamSubject = authMode === "iam-oidc" && typeof verified.payload.iamSub === "string" ? verified.payload.iamSub : undefined;
     return {
       user: session.user,
       sessionId,
       authenticatedAt: session.createdAt.getTime(),
       roles,
       permissions: expandAdminPermissions(authMode, roles, permissions),
-      authMode,
       ...(iamSubject ? { iamSubject } : {}),
+      authMode,
     };
   } catch {
     return null;

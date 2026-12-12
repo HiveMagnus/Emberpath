@@ -120,65 +120,13 @@ Oathweave.
 
 ## Identity administration through the console
 
-The IAM proxy (`/api/iam/*`) and actor onboarding, rotation and disable (`/api/hive/actors`) call
-Oathweave for the operator at the console. Oathweave decides what that call may do; Emberpath
-does not tell it who the operator is in a way Oathweave would have to believe. Both paths are
-open to admin sessions (the session cookie) only; a bearer token from HiveXUI's Oathweave browser
-sign-in is refused there (`PRODUCT_API_REQUIRED`), because HiveXUI then talks to Oathweave
-itself.
-
-**The operator signed in through Oathweave** (`iam-oidc`, the deprecated password sign-in).
-Emberpath keeps the Oathweave session that sign-in opened with its `hive-router` client, on the
-server, for as long as the admin session lasts. For each call it presents that person's token to
-Oathweave's token endpoint (OAuth 2.0 Token Exchange, RFC 8693: `subject_token` is the person's
-refresh token, the client is `hive-router`, `audience=oathweave`) and receives a five-minute
-token whose subject is the person and whose actor is `hive-router`. The call goes out with that
-token. Oathweave authorizes it as that person, with the grants they hold at that moment, and its
-audit trail names the person and `hive-router` as the actor.
-
-- The person needs the Oathweave permission for each call (`iam:users:read` to list users, and
-  so on), as if they called Oathweave directly. A `SUPER_ADMIN` has all of them.
-- No token, no call. Emberpath never falls back to its own client token for such an operator.
-  `403 STEP_UP_REQUIRED` with `reason: "IAM_SESSION_REQUIRED"` means Emberpath holds no usable
-  Oathweave session for this admin session: sign in again (`POST /api/auth/reauthenticate`).
-  That happens after Emberpath restarts (the session is kept in memory only), after the person's
-  Oathweave session is ended in Oathweave, and when it has run out. `403
-  IAM_OPERATOR_TOKEN_REFUSED` carries Oathweave's reason: `invalid_scope` when the person holds
-  none of the identity permissions, `unauthorized_client` when Oathweave does not allow the
-  exchange. `502` means Oathweave could not be reached.
-- Changing the password policy needs a console sign-in from the last 15 minutes, which
-  Oathweave reads from the session: re-authenticate with the password; an ID-token step-up does
-  not renew that session.
-- Oathweave needs the token-exchange policy for the `hive-router` client. Oathweave releases
-  after 2.9.3 have it built in, with nothing to configure. In front of an older Oathweave the
-  exchange is refused and identity administration through the console stays closed: upgrade
-  Oathweave first.
-- The token endpoint must be HTTPS (`HIVE_IAM_INTERNAL_URL`), as for the client token.
-
-**The operator signed in with an OS account** (`os`). Oathweave does not know this person, so
-Emberpath calls with its own `hive-router` client token and names the operator in
-`x-hive-operator`. Oathweave records that name in its audit trail and takes no authority from
-it: the call has the client's own permissions. Such an operator can read everything the proxy
-offers, and create or change users, service accounts, groups and roles whose permissions the
-client holds (Oathweave's seeded `IAM_ADMIN`, `OPERATOR`, `VIEWER` and `SERVICE` roles). They
-cannot grant `SUPER_ADMIN` or a role with a permission outside the client's policy (another
-product's permissions, `iam:system:sudo`, `iam:system:deploy`), cannot change, lock, reset,
-delete or sign out an account that holds one, and cannot change sign-in or token-exchange
-clients; Oathweave answers `403 PRIVILEGE_ESCALATION`. Onboarding an actor works with roles
-inside the client's permissions and is refused with others. Do the rest as a `SUPER_ADMIN`
-signed in to Oathweave.
-
-Emberpath's own views (the actor inventory and the incident timeline) read users, service
-accounts, system users and audit events with the client token, under Emberpath's permissions
-(`hive:actors:read`); they change nothing.
+Use Oathweave directly from HiveXUI. Emberpath no longer holds an administrative identity.
 
 ## Turning the Oathweave bridge off
 
-`EMBERPATH_IAM_BRIDGE` (default `legacy`) says whether Emberpath bridges into Oathweave's admin
-API. `legacy` keeps everything in [identity administration through the
-console](#identity-administration-through-the-console) as it is. A suite v4 Agent server sets
-`off`, because it may call its Ops server only for Oathweave's public endpoints (sign-in, keys,
-userinfo, token), its own Registry record and its host agent's Magnus link. With `off`:
+Remove `HIVE_ROUTER_IAM_CLIENT_SECRET` and the old client settings before upgrading. Only
+`EMBERPATH_IAM_BRIDGE=off` is accepted. Keep Suite installations that depend on the
+proxy on their signed versions until you migrate them.
 
 - `/api/iam/*` answers `410 Gone` with
   `{"error": "IAM_BRIDGE_DISABLED", "message": ..., "docs": ...}` for every method. HiveXUI talks
@@ -203,15 +151,4 @@ and the security exporter only use Oathweave's public endpoints and keep working
 
 ## Password sign-in is retired
 
-In `iam-oidc` mode, `POST /api/auth/login` and `POST /api/auth/reauthenticate` took a person's
-Oathweave username and password and relayed them to Oathweave. Emberpath no longer handles
-Oathweave passwords: in that mode both are off by default and answer `410 Gone` with `{"error": "PASSWORD_RELAY_DISABLED", "stepUp": "/api/auth/step-up", "docs": ...}`.
-Sign in through HiveXUI with Oathweave browser sign-in, and confirm sensitive actions with
-[step-up](#step-up-with-an-id-token).
-
-A standalone installation that has no Oathweave browser sign-in can keep the relay for now with
-`EMBERPATH_PASSWORD_RELAY=true`. It is deprecated (`Deprecation` and `Sunset` headers on every
-answer in `iam-oidc` mode) and is removed in the next major release.
-
-OS mode (`HIVE_ROUTER_AUTH_MODE=os`, the standalone default) is not a relay: it checks the
-operator's OS password locally through PAM, and its sign-in and re-authentication are unchanged.
+Use Oathweave browser authorization and step-up. Only local OS authentication accepts a password. Remove any password relay override.

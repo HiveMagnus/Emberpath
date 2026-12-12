@@ -152,10 +152,6 @@ function checkAuth(env: Env, source: NodeJS.ProcessEnv, options: Required<Pick<C
     results.push({ name: 'admin-users', status: 'ok', message: `sign-in allowed for: ${env.HIVE_ROUTER_ADMIN_USERS}` });
   }
 
-  if (env.HIVE_ROUTER_AUTH_MODE !== 'os') {
-    results.push({ name: 'auth-mode', status: 'ok', message: 'iam-oidc: console sign-in goes through Hive IAM' });
-    return;
-  }
   const custom = env.HIVE_ROUTER_OS_AUTH_COMMAND?.trim();
   if (custom) {
     const found = options.findExecutable(custom);
@@ -165,13 +161,13 @@ function checkAuth(env: Env, source: NodeJS.ProcessEnv, options: Required<Pick<C
     return;
   }
   if (options.platform !== 'linux') {
-    results.push({ name: 'auth-mode', status: 'fail', message: `HIVE_ROUTER_AUTH_MODE=os uses Linux PAM through pamtester, which is not supported on ${options.platform}. Use HIVE_ROUTER_AUTH_MODE=iam-oidc with Hive IAM.` });
+    results.push({ name: 'auth-mode', status: 'fail', message: `HIVE_ROUTER_AUTH_MODE=os uses Linux PAM through pamtester, which is not supported on ${options.platform}. Configure HIVE_ROUTER_OS_AUTH_COMMAND.` });
     return;
   }
   const pamtester = options.findExecutable('pamtester');
   results.push(pamtester
     ? { name: 'auth-mode', status: 'ok', message: `os: PAM sign-in through ${pamtester}` }
-    : { name: 'auth-mode', status: 'fail', message: 'HIVE_ROUTER_AUTH_MODE=os needs pamtester on PATH. Install it (for example: sudo apt-get install pamtester) or use HIVE_ROUTER_AUTH_MODE=iam-oidc.' });
+    : { name: 'auth-mode', status: 'fail', message: 'HIVE_ROUTER_AUTH_MODE=os needs pamtester on PATH. Install it (for example: sudo apt-get install pamtester).' });
 }
 
 async function checkDependency(
@@ -245,11 +241,10 @@ export async function runChecks(options: CheckOptions = {}): Promise<CheckReport
   }, results);
 
   const probe = options.probe ?? defaultProbe;
-  const iamRequired = env.HIVE_ROUTER_AUTH_MODE === 'iam-oidc';
-  if (iamRequired || source['HIVE_IAM_INTERNAL_URL'] || source['HIVE_ROUTER_IAM_CLIENT_SECRET']) {
+  if (source['HIVE_IAM_INTERNAL_URL']) {
     const url = `${env.HIVE_IAM_INTERNAL_URL.replace(/\/$/u, '')}/api/v1/health/ready`;
     if (options.offline) results.push({ name:'iam',status:'warn',message:'Not probed during offline configuration check; live upgrade health must verify IAM' });
-    else await checkDependency('iam', url, iamRequired, () => iamTlsOptions(new URL(url), env) as Record<string, unknown>, probe, results);
+    else await checkDependency('iam', url, false, () => iamTlsOptions(new URL(url), env) as Record<string, unknown>, probe, results);
   } else {
     results.push({ name: 'iam', status: 'ok', message: 'not configured (optional)' });
   }

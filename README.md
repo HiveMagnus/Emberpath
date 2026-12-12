@@ -9,7 +9,7 @@ Emberpath lets application teams route OpenAI-compatible requests across model p
 ```sh
 docker run -d --name emberpath --network oathweave \
   -p 127.0.0.1:4020:4020 -p 127.0.0.1:9443:9443 -v emberpath-data:/data \
-  -v "$PWD/tls:/config/tls:ro" --env-file emberpath.env ghcr.io/hivemagnus/emberpath:2.15.0
+  -v "$PWD/tls:/config/tls:ro" --env-file emberpath.env ghcr.io/hivemagnus/emberpath:2.16.0
 ```
 
 **In Hive 4.** Emberpath runs on each Agent server. Oathweave on Ops handles browser sign-in.
@@ -36,7 +36,7 @@ Emberpath is managed through the admin API ([OpenAPI document](docs/openapi.json
 
 Emberpath 2.x ships only as a container image, `ghcr.io/hivemagnus/emberpath`, for
 `linux/amd64` and `linux/arm64`. Each release is tagged with its exact version (for example
-`2.15.0`; there is no `latest` tag), and its
+`2.16.0`; there is no `latest` tag), and its
 [GitHub release](https://github.com/HiveMagnus/Emberpath/releases) records the image digest.
 
 **With the Hive suite.** Emberpath is normally installed by `hive.sh`, the
@@ -55,19 +55,10 @@ Emberpath 2.x, and it still bundles the old UI on the admin listener. The
 ### Run the image on its own
 
 The image runs both listeners with TLS (`NODE_ENV=production`) and keeps its database and
-traces in the `/data` volume (`/data/router`). It does not include PAM (`pamtester`), so
-administrators sign in through Oathweave (`HIVE_ROUTER_AUTH_MODE=iam-oidc`). This example
-joins the network of the
-[Oathweave container example](https://github.com/HiveMagnus/Oathweave/blob/main/apps/iam-core/README.md#run-the-container-image)
-and uses the `hive-router` client secret Oathweave generated on its first start.
-Administrators sign in through HiveXUI with
-[Oathweave browser sign-in](#oathweave-browser-sign-in); Emberpath's own password sign-in
-answers `410 Gone` in this mode unless the deprecated `EMBERPATH_PASSWORD_RELAY=true` is set
-(see [docs/OATHWEAVE.md](docs/OATHWEAVE.md#password-sign-in-is-retired)). Emberpath sends the
-client secret (and, with the relay on, sign-in passwords) to Oathweave, so Oathweave must serve HTTPS here (see
-its [TLS](https://github.com/HiveMagnus/Oathweave/blob/main/apps/iam-core/README.md#tls)
-section) with a certificate for the name `oathweave`; plain HTTP is refused, also on a loopback
-address. Put a certificate and key for the listeners in `tls/` as `server.crt` and
+traces in the `/data` volume (`/data/router`). The image has no PAM helper. This example
+disables local password sign-in with `/bin/false`. Configure [Oathweave browser sign-in](#oathweave-browser-sign-in)
+for administrators. Join the Oathweave container network and trust its HTTPS certificate
+for the name `oathweave`. Put a certificate and key for the listeners in `tls/` as `server.crt` and
 `server.key`, and the CA certificate that signed Oathweave's certificate as `tls/oathweave-ca.crt`,
 all readable by the container's `node` user (uid 1000).
 
@@ -77,10 +68,9 @@ cat > emberpath.env <<EOF
 HIVE_AUTO_MIGRATE=true
 HIVE_ROUTER_SECRET=$(openssl rand -hex 32)
 HIVE_ROUTER_ADMIN_USERS=admin
-HIVE_ROUTER_AUTH_MODE=iam-oidc
+HIVE_ROUTER_OS_AUTH_COMMAND=/bin/false
 HIVE_IAM_INTERNAL_URL=https://oathweave:4200
 HIVE_ROUTER_IAM_CA_CERT_PATH=/config/tls/oathweave-ca.crt
-HIVE_ROUTER_IAM_CLIENT_SECRET=$(docker exec oathweave sed -n 's/^SEED_HIVE_ROUTER_CLIENT_SECRET=//p' /data/iam/initial-credentials.env)
 API_HOST=0.0.0.0
 ADMIN_HOST=0.0.0.0
 TLS_CERT_PATH=/config/tls/server.crt
@@ -91,10 +81,10 @@ NODE_EXTRA_CA_CERTS=/config/tls/server.crt
 EOF
 
 docker run --rm --network oathweave -v emberpath-data:/data -v "$PWD/tls:/config/tls:ro" \
-  --env-file emberpath.env ghcr.io/hivemagnus/emberpath:2.15.0 check
+  --env-file emberpath.env ghcr.io/hivemagnus/emberpath:2.16.0 check
 docker run -d --name emberpath --network oathweave \
   -p 127.0.0.1:4020:4020 -p 127.0.0.1:9443:9443 -v emberpath-data:/data \
-  -v "$PWD/tls:/config/tls:ro" --env-file emberpath.env ghcr.io/hivemagnus/emberpath:2.15.0
+  -v "$PWD/tls:/config/tls:ro" --env-file emberpath.env ghcr.io/hivemagnus/emberpath:2.16.0
 
 # Once it reports healthy
 curl --cacert tls/server.crt https://localhost:4020/health
@@ -121,7 +111,7 @@ source build runs them as `node dist/src/index.js`.
 - For admin sign-in, either Linux with `pamtester` installed
   (`HIVE_ROUTER_AUTH_MODE=os`, the default: operators use their OS password),
   or a running [Oathweave](https://github.com/HiveMagnus/Oathweave)
-  (`HIVE_ROUTER_AUTH_MODE=iam-oidc`).
+  with [browser authorization](#oathweave-browser-sign-in).
 
 **1. Write an env file**
 
@@ -183,11 +173,7 @@ To expose Emberpath beyond this machine, also set `HOST=0.0.0.0` (or
 A missing or invalid setting stops startup with one line that names the
 variable and how to fix it.
 
-**Connecting IAM and HiveMem.** Set `HIVE_ROUTER_AUTH_MODE=iam-oidc`,
-`HIVE_IAM_INTERNAL_URL` and `HIVE_ROUTER_IAM_CLIENT_SECRET` (equal to IAM's
-`SEED_HIVE_ROUTER_CLIENT_SECRET`) to sign in through IAM and enable the `/api/iam/*`
-proxy. How the proxy is authorized depends on who is at the console: see
-[Identity administration through the console](docs/OATHWEAVE.md#identity-administration-through-the-console). For the `/api/memory/*` proxy set `HIVEMEM_INTERNAL_URL` and a HiveMem credential.
+**Connecting Oathweave and HiveMem.** Use [browser sign-in](#oathweave-browser-sign-in) for identity. For the `/api/memory/*` proxy set `HIVEMEM_INTERNAL_URL` and a HiveMem credential.
 The self-renewing one is an Oathweave machine client: set `EMBERPATH_HIVEMEM_CLIENT_ID` and
 `EMBERPATH_HIVEMEM_CLIENT_SECRET`, give that client an Oathweave policy with audience `hivemem`
 (`IAM_MACHINE_CLIENT_POLICIES` and `IAM_MACHINE_CLIENT_SECRETS`), and link it in HiveMem's
@@ -270,8 +256,6 @@ clients ──► API plane (API_HOST:API_PORT) ──► providers (OpenAI, Ant
 operators ─► Admin plane (ADMIN_HOST:ADMIN_PORT)
                ├─ other paths       HiveXUI page, or 302 to HIVEXUI_URL (the UI is HiveXUI)
                ├─ /api/*            admin API (session cookie + permission checks)
-               ├─ /api/iam/*        proxied to Oathweave with a server-side token: one Oathweave issued for the
-               │                    signed-in person (token exchange), or Emberpath's own client token (OS mode)
                ├─ /api/memory/*     proxied to HiveMem with a self-renewing Oathweave service token
                └─ /v1/*, /dashboard proxied to HiveMem (compatibility paths)
 ```
@@ -417,8 +401,7 @@ sent upstream; `no-store` keeps it out of the cache.
 |---|---|---|
 | `HIVE_ROUTER_SECRET` | | **Required.** At least 32 characters. Signs admin sessions and encrypts stored provider secrets. Keep it stable: if you rotate it, sessions and stored provider credentials stop working. |
 | `HIVE_ROUTER_ADMIN_USERS` | `admin` | Comma-separated allowlist of account names that may sign in. Set it explicitly. |
-| `HIVE_ROUTER_AUTH_MODE` | `os` | `os`: verify the OS password through PAM (`pamtester`). `iam-oidc`: sign in through Oathweave by relaying the password (deprecated; needs `EMBERPATH_PASSWORD_RELAY=true`). |
-| `EMBERPATH_PASSWORD_RELAY` | `false` | Deprecated, removed in the next major. In `iam-oidc` mode, `true` keeps relaying passwords to Oathweave through `POST /api/auth/login` and `POST /api/auth/reauthenticate`; off, both answer `410 Gone`. OS mode is not affected. See [docs/OATHWEAVE.md](docs/OATHWEAVE.md#password-sign-in-is-retired). |
+| `HIVE_ROUTER_AUTH_MODE` | `os` | Only local OS passwords are accepted. Use browser authorization for Oathweave. |
 | `EMBERPATH_STEP_UP_MAX_AGE_SECONDS` | `300` | How recent the `auth_time` of a step-up ID token must be (1-3600). |
 | `EMBERPATH_RECENT_AUTH_SECONDS` | `900` | How long a sign-in or step-up counts as recent for credential and policy changes (60-43200). Reads never need one. |
 | `EMBERPATH_STEP_UP_AUDIENCES` | `hivexui-emberpath` | Comma-separated Oathweave client IDs whose ID tokens `POST /api/auth/step-up` accepts. |
@@ -434,18 +417,13 @@ These settings keep their Hive IAM names. For HiveXUI single sign-on see
 
 | Variable | Default | Description |
 |---|---|---|
-| `EMBERPATH_IAM_BRIDGE` | `legacy` | `legacy`: Emberpath bridges into Oathweave's admin API as described below. `off`: no call to Oathweave's admin API at all; the `/api/iam/*` proxy, actor onboarding and actor rotation answer `410` `IAM_BRIDGE_DISABLED`, actor disable still contains the router key and HiveMem agent and reports the Oathweave step as skipped, the operator token exchange, password relay and status-page Oathweave probe are off, and `HIVE_ROUTER_AUTH_MODE=iam-oidc` or a set `HIVE_ROUTER_IAM_CLIENT_SECRET` stops the start. A suite v4 Agent server uses `off`. See [docs/OATHWEAVE.md](docs/OATHWEAVE.md#turning-the-oathweave-bridge-off). |
-| `HIVE_IAM_INTERNAL_URL` | `http://127.0.0.1:4200` | IAM base URL as Emberpath reaches it. With `HIVE_ROUTER_IAM_CLIENT_SECRET` set it must be HTTPS (plain HTTP is refused, also on a loopback address); otherwise startup stops. Its `/api/v1/oauth/jwks` is the security exporter's key set unless `OATHWEAVE_JWKS_URL` is set. |
+| `EMBERPATH_IAM_BRIDGE` | `off` | Only `off` is accepted. [Migration instructions](docs/OATHWEAVE.md#turning-the-oathweave-bridge-off). |
+| `HIVE_IAM_INTERNAL_URL` | `http://127.0.0.1:4200` | Use HTTPS for service token requests. |
 | `HIVE_IAM_PUBLIC_URL` | `PUBLIC_ADMIN_URL/iam` | IAM URL shown to users. |
-| `HIVE_ROUTER_IAM_CLIENT_ID` | `hive-router` | OAuth client Emberpath uses. |
-| `HIVE_ROUTER_IAM_CLIENT_SECRET` | | Secret for that client. Required when `HIVE_ROUTER_AUTH_MODE=iam-oidc`; also enables the `/api/iam/*` proxy. |
-| `HIVE_ROUTER_IAM_REDIRECT_URI` | `PUBLIC_ADMIN_URL/api/auth/oidc/callback` | OIDC redirect URI. |
-| `HIVE_ROUTER_IAM_SCOPES` | `openid profile email` | Scopes requested at sign-in. |
-| `HIVE_ROUTER_IAM_PROXY_SCOPES` | IAM admin scopes | Permissions requested for the server-side proxy token, and the most a token exchanged for a console operator may carry. |
 | `HIVE_ROUTER_IAM_ISSUER` | `hive-iam` | Deprecated: the issuer of security exporter tokens. A native name (Oathweave's `JWT_ISSUER`) stands for `OATHWEAVE_NATIVE_ISSUERS`, an https URL for `OATHWEAVE_ISSUER`; it is used only while that setting is unset, and Emberpath logs a deprecation warning at startup when it is set. |
 | `HIVE_ROUTER_IAM_AUDIENCE` | `hive-router` | Audience required on security exporter tokens (exactly this one audience). |
 | `HIVE_ROUTER_SECURITY_EXPORTER_CLIENT_ID` | `security-exporter` | Oathweave machine client accepted for the security event exporter (`GET /api/security/events`). Its client_credentials token must be signed by `OATHWEAVE_ISSUER` or a native issuer, carry `router:security-events:read`, live at most 15 minutes and carry no session. The key set must be HTTPS; otherwise the exporter answers `503`. |
-| `HIVE_ROUTER_IAM_CA_CERT_PATH` | | CA certificate trusted for IAM HTTPS (OIDC, JWKS, proxy, and the client-credentials token requests for the IAM proxy and HiveMem). When set it is the only CA trusted there; otherwise the system store, including `NODE_EXTRA_CA_CERTS`, is used. |
+| `HIVE_ROUTER_IAM_CA_CERT_PATH` | | CA certificate trusted for IAM HTTPS (JWKS and HiveMem service token requests). When set it is the only CA trusted there; otherwise the system store, including `NODE_EXTRA_CA_CERTS`, is used. |
 | `HIVE_ROUTER_IAM_JWKS_REFRESH_MS` / `HIVE_ROUTER_IAM_JWKS_MAX_AGE_MS` | `300000` / `900000` | Security exporter JWKS refresh interval and the maximum age of cached keys. A failed refresh keeps the last keys only while they stay within the maximum age; then the exporter answers `503`. The maximum age may exceed the refresh interval by at most one day. |
 | `HIVE_ROUTER_IAM_ALLOW_INSECURE_TLS` | `false` | Legacy option: keep false. Certificate verification cannot be disabled; configure the corresponding CA path for private certificates. |
 
@@ -514,56 +492,19 @@ browser-issuer tokens. The suite controller sets these; see
 
 - **OS mode** (`HIVE_ROUTER_AUTH_MODE=os`): an allowlisted user signs in with
   their OS password, which is checked through PAM. Every OS-mode operator has
-  full admin rights in Emberpath. Oathweave does not know these operators, so what
-  they do through the IAM proxy and actor onboarding runs with the permissions of
-  Emberpath's own `hive-router` client and no more: it cannot grant or change
-  anything that needs `SUPER_ADMIN` or a permission that client does not hold
-  ([details](docs/OATHWEAVE.md#identity-administration-through-the-console)).
-- **IAM OIDC mode** (`HIVE_ROUTER_AUTH_MODE=iam-oidc`, deprecated, needs
-  `EMBERPATH_PASSWORD_RELAY=true`): `POST /api/auth/login`
-  passes the password to Oathweave, completes an authorization code + PKCE flow,
-  then checks the username against `HIVE_ROUTER_ADMIN_USERS`. The Oathweave session of
-  the password check is ended at once. The one opened with Emberpath's own client is
-  kept in Emberpath's memory for the admin session (never in the cookie or the
-  database) and ended on sign-out: Emberpath exchanges it for short-lived tokens that
-  act for this person when they administer identity
-  ([details](docs/OATHWEAVE.md#identity-administration-through-the-console)). An account with multi-factor
-  authentication gets `401` with code `MFA_REQUIRED` and its `methods`; repeat the
-  request with `mfaCode` set to the current authenticator or a recovery code
-  (`/api/auth/reauthenticate` takes `mfaCode` too). Passkey-only accounts sign in
-  through HiveXUI, which uses Oathweave's own browser sign-in
-  ([Oathweave browser sign-in](#oathweave-browser-sign-in)). Emberpath sends the
-  client's address to Oathweave as `X-Forwarded-For`; Oathweave applies its
-  per-address sign-in limits to that address only when Emberpath's address is in
-  Oathweave's `TRUSTED_PROXY_IPS`, otherwise every sign-in through Emberpath counts
-  against Emberpath's own address. Behind a reverse proxy, list it in
-  `EMBERPATH_TRUSTED_PROXIES` so the client, not the proxy, is throttled and forwarded.
-  IAM `admin` and `super_admin` roles grant
-  full access. Other users need a permission for each request, reads included:
-  for example `router:providers:read` or `router:providers:write`,
-  `iam:users:read`, `memory:read`. Any `:write` grant also covers the matching
-  `:read`. Exporting the configuration requires `router:settings:write`. Requests
-  through the IAM proxy (`/api/iam/*`) need IAM permissions only: for example
-  `iam:groups:read` and `iam:groups:write` for groups, `iam:sa:read` and
-  `iam:sa:write` for enrollments, and `iam:admin:read` or `iam:admin:write` for IAM
-  routes without a permission of their own.
+  full admin rights in Emberpath. Use `EMBERPATH_TRUSTED_PROXIES` to identify trusted reverse proxies.
+- [Oathweave browser sign-in](#oathweave-browser-sign-in) uses scoped bearer tokens. Manage identities directly in Oathweave.
+- Exporting configuration requires `router:settings:write`.
 - Credential, identity and policy changes (writes under `/api/client-keys`,
-  `/api/hive/actors`, `/api/hive/upgrades`, and the IAM proxy's `/api/iam/clients`,
-  `/api/iam/roles`, `/api/iam/password-policy`, `/api/iam/users`,
-  `/api/iam/service-accounts`, `/api/iam/system-users`, `/api/iam/groups` and
-  `/api/iam/enrollments`) need a sign-in from the last 15 minutes
+  `/api/hive/actors` and `/api/hive/upgrades`) need a sign-in from the last 15 minutes
   (`EMBERPATH_RECENT_AUTH_SECONDS`); reading them does not. Confirm it
   with `POST /api/auth/step-up` and a fresh Oathweave ID token (HiveXUI does this for
   you); see [docs/OATHWEAVE.md](docs/OATHWEAVE.md#step-up-with-an-id-token). In OS
-  mode, `POST /api/auth/reauthenticate` with the OS password still works. The `iam-oidc`
-  password relay is retired and needs `EMBERPATH_PASSWORD_RELAY=true`.
+  mode, confirm your password with `POST /api/auth/reauthenticate`.
 - Repeated failed logins lock out that username from that client address, and
   one address that fails against many usernames is locked out too.
   Re-authentication is rate-limited in the same way.
-- Browser credentials are never forwarded upstream. The IAM proxy swaps the
-  admin session for a short-lived server-side token: for an operator signed in
-  through Oathweave, one Oathweave issued for that person; for an OS-mode
-  operator, Emberpath's client-credentials token. The HiveMem proxy
+- Browser credentials are never forwarded upstream. The HiveMem proxy
   passes on only HiveMem's own `hivemem_*` cookies, never Emberpath's session
   cookie.
 - Configuration exports never include provider credentials: not the auth
@@ -743,8 +684,7 @@ before you deploy.
 The script keeps an existing remote `.env`; pass `--reset-env` to rewrite it.
 It also reads `.env` from the repository root and from this directory, so you
 can keep the deploy variables there. On the target it installs `pamtester` if
-it is missing. If IAM or HiveMem is installed on the same host, the script
-recovers `HIVE_ROUTER_IAM_CLIENT_SECRET` from `/opt/hive-iam/.env` and
+if it is missing. If HiveMem is installed on the same host, the script recovers
 `HIVE_ROUTER_MEMORY_PROXY_TOKEN` from `/opt/hivemem/.env`.
 
 ### Native deployment runtime checks
@@ -766,7 +706,7 @@ Release images are published as `ghcr.io/hivemagnus/emberpath`; see
 [Run the image on its own](#run-the-image-on-its-own). Images build from this source, use API
 port 4020 and admin port 9443 by default, run as the unprivileged `node` user and persist state
 under `/data/router`. The image includes neither a PAM helper nor operator accounts; use
-`HIVE_ROUTER_AUTH_MODE=iam-oidc` or provide your own `HIVE_ROUTER_OS_AUTH_COMMAND`. Startup
+[Oathweave browser sign-in](#oathweave-browser-sign-in) or provide your own `HIVE_ROUTER_OS_AUTH_COMMAND`. Startup
 migrations require verified backups.
 
 `docker-compose.example.yml` is the Compose example from the legacy 1.x line: it builds or
