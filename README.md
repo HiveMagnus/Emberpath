@@ -20,14 +20,14 @@ Emberpath is managed through the admin API ([OpenAPI document](docs/openapi.json
 
 ## Install
 
-Emberpath 2.x ships only as a container image, `ghcr.io/cheftaco/emberpath`, for
+Emberpath 2.x ships only as a container image, `ghcr.io/hivemagnus/emberpath`, for
 `linux/amd64` and `linux/arm64`. Each release is tagged with its exact version (for example
 `2.15.0`; there is no `latest` tag), and its
 [GitHub release](https://github.com/HiveMagnus/Emberpath/releases) records the image digest.
 
 **With the Hive suite.** Emberpath is normally installed by `hive.sh`, the
-[Hive suite controller](https://github.com/HiveMagnus/Hive#install-the-suite), in both the
-`core` and `full` profiles. The controller pins the image by digest from a signed release
+[Hive suite controller](https://github.com/HiveMagnus/Hive#install-the-suite), on each Agent server
+(in a Hive 3 suite, in both the `core` and `full` profiles). The controller pins the image by digest from a signed release
 manifest and writes its configuration, secrets and Oathweave sign-in. The current signed
 suite release names the Emberpath version it pins.
 
@@ -748,7 +748,7 @@ Build the image from the repository root:
 docker build -t emberpath:local .
 ```
 
-Release images are published as `ghcr.io/cheftaco/emberpath`; see
+Release images are published as `ghcr.io/hivemagnus/emberpath`; see
 [Run the image on its own](#run-the-image-on-its-own). Images build from this source, use API
 port 4020 and admin port 9443 by default, run as the unprivileged `node` user and persist state
 under `/data/router`. The image includes neither a PAM helper nor operator accounts; use

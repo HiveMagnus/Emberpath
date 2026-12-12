@@ -46,7 +46,7 @@ Security behavior requires regression tests. Use Conventional Commits.
 ## Release path
 
 A `v*` tag runs `.github/workflows/release-image.yml`, which publishes the container image
-`ghcr.io/cheftaco/emberpath` (amd64 and arm64, exact version tags, no `latest`) and records
+`ghcr.io/hivemagnus/emberpath` (amd64 and arm64, exact version tags, no `latest`) and records
 its digest in a GitHub release. Hive's signed suite manifest pins that digest.
 
 ## Gotchas
