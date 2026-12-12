@@ -1124,3 +1124,8 @@ Each username must be in the configured administrator allowlist. Startup creates
 only missing accounts and preserves all existing IDs, display names and
 credentials. Conflicting bindings fail instead of merging accounts. Existing
 installations use explicit reviewed Oathweave issuer/subject account links.
+
+## Community
+
+Ask usage questions and share examples in [Hive Discussions](https://github.com/HiveMagnus/Hive/discussions).
+For a reproducible bug, [open an issue in Emberpath](https://github.com/HiveMagnus/Emberpath/issues/new/choose).
