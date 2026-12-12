@@ -1,8 +1,22 @@
 # Emberpath
 
-Emberpath is an OpenAI-compatible model gateway with a separate administration API. Clients talk to one endpoint; Emberpath picks an upstream provider, fails over when it is safe to, enforces per-key quotas and records a trace for every request. Inference services stay external: Emberpath routes to them and never installs or manages them.
+Emberpath lets application teams route OpenAI-compatible requests across model providers and set usage limits.
 
-It is one product in the [Hive:Magnus](https://github.com/HiveMagnus/Hive) suite, and it also runs on its own. The [Hive installer](https://github.com/HiveMagnus/Hive#readme) deploys tested combinations of the suite's products.
+![Model routing and providers in the Agent server console](https://hivemagnus.com/captures/models.webp)
+
+**Try it on its own.** [Configure Oathweave, TLS and the environment file](#install), then start the gateway.
+
+```sh
+docker run -d --name emberpath --network oathweave \
+  -p 127.0.0.1:4020:4020 -p 127.0.0.1:9443:9443 -v emberpath-data:/data \
+  -v "$PWD/tls:/config/tls:ro" --env-file emberpath.env ghcr.io/hivemagnus/emberpath:2.15.0
+```
+
+**In Hive 4.** Emberpath runs on each Agent server. Oathweave on Ops handles browser sign-in.
+
+[Hive:Magnus](https://hivemagnus.com/) · [Emberpath guide](https://hivemagnus.com/guides/emberpath.md)
+
+## Gateway and administration
 
 This project was extracted from Hive with its migration history and client protocols intact. `provenance.json` records the source revision and original file hashes.
 
