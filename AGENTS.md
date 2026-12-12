@@ -43,6 +43,15 @@ Use strict TypeScript and runtime validation at API boundaries. Browser code mus
 public API contracts and must not import backend code or infrastructure credentials.
 Security behavior requires regression tests. Use Conventional Commits.
 
+## Stable release policy
+
+- Batch routine fixes into weekly patches and features into monthly minor releases.
+  Skip empty releases. Follow SemVer for breaking changes.
+- Expedite critical security fixes and repairs for broken installation or authentication.
+  Keep all required reviews, tests, signatures and publishing approvals.
+- Merge documentation and housekeeping to `main` without cutting a release.
+- Test exact `main` commits privately without public tags or publication. Never move release tags.
+
 ## Release path
 
 A `v*` tag runs `.github/workflows/release-image.yml`, which publishes the container image
