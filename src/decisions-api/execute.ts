@@ -74,6 +74,7 @@ export interface DecisionsExecution {
   /** Response body text, already read, to finalize the trace and answer the client. */
   responseText: string;
   answerTypes: Record<string, number>;
+  resolvedModel?: string;
 }
 
 export interface DecisionsExecutionResult {
@@ -84,11 +85,17 @@ export interface DecisionsExecutionResult {
   upstreamAttempts: number;
 }
 
-function summarizeAnswers(text: string): Record<string, number> {
+function summarizeAnswers(text: string, backend: DecisionsPlanEntry['backend']): Pick<DecisionsExecution, 'answerTypes' | 'resolvedModel'> {
   try {
-    const parsed = JSON.parse(text) as { answers?: unknown };
-    return Array.isArray(parsed.answers) ? count(parsed.answers as Array<{ type?: unknown }>) : {};
-  } catch { return {}; }
+    const parsed = JSON.parse(text) as { answers?: unknown; model?: unknown };
+    const answerTypes = Array.isArray(parsed.answers) ? count(parsed.answers as Array<{ type?: unknown }>) : {};
+    // Record only bounded Jev release identifiers, never arbitrary upstream strings.
+    if (backend !== 'openai' && typeof parsed.model === 'string' &&
+        /^(?:~?typesafe\/)?jev-\d{1,5}\.\d{1,5}(?:\.\d{1,5})?(?:-\d{8})?$/u.test(parsed.model)) {
+      return { answerTypes, resolvedModel: parsed.model };
+    }
+    return { answerTypes };
+  } catch { return { answerTypes: {} }; }
 }
 
 async function attemptOpenAi(route: RouteRequest, entry: DecisionsPlanEntry): Promise<{ status: number; text: string; headers: Headers; usage?: UsageSnapshot | undefined }> {
@@ -118,6 +125,11 @@ async function attemptJev(route: RouteRequest, entry: DecisionsPlanEntry): Promi
   let raw: unknown;
   try { raw = JSON.parse(upstream.text); } catch { throw new JevResponseMismatch('Jev returned a response that is not JSON'); }
   const translated = translateJevResponse(raw, translation);
+  // TypeSafe version pins identify exact releases. Floating names and
+  // OpenRouter aliases can legitimately resolve to a different wire name.
+  if (entry.backend === 'typesafe-jev' && /^jev-\d+\.\d+\.\d+$/u.test(entry.model) && translated.model !== entry.model) {
+    throw new JevResponseMismatch('Jev response did not match the requested release');
+  }
   return { status: 200, text: JSON.stringify(translated), headers, usage: decisionsUsageSnapshot(translated.usage) };
 }
 
@@ -178,7 +190,7 @@ export async function executeDecisionsPlan(route: RouteRequest, entries: Decisio
               entry,
               execution: { response, providerModel: entry.model, usage: outcome.usage },
               responseText: outcome.text,
-              answerTypes: outcome.status < 400 ? summarizeAnswers(outcome.text) : {},
+              ...(outcome.status < 400 ? summarizeAnswers(outcome.text, entry.backend) : { answerTypes: {} }),
             },
             upstreamAttempts,
           };

@@ -170,7 +170,7 @@ describe('POST /v1/decisions', () => {
     const trace = await latestTrace();
     expect(trace).toMatchObject({ endpointKind: 'v1.decisions', outcome: 'SUCCEEDED', statusCode: 200, providerModel: 'jev-latest', actorId: 'decision-agent', clientApiKeyId: keyIds.agent, estimatedUsage: false });
     expect(JSON.parse(trace.requestMetaJson!).decisionsApi).toEqual({ questionCount: 3, questionTypes: { predicate: 1, choice: 1, score: 1 }, input: { kind: 'string' }, promptCache: false, safetyIdentifier: false });
-    expect(JSON.parse(trace.responseMetaJson!).decisionsApi).toEqual({ backend: 'typesafe-jev', answerTypes: { predicate: 1, choice: 1, score: 1 } });
+    expect(JSON.parse(trace.responseMetaJson!).decisionsApi).toEqual({ backend: 'typesafe-jev', resolvedModel: 'jev-1.13.0', answerTypes: { predicate: 1, choice: 1, score: 1 } });
     expect(trace.requestMetaJson).not.toContain(question);
     expect(trace.responseMetaJson).not.toContain(question);
     expect(JSON.parse(trace.decisionJson).triggeredRuleNames).toContain('route-decision-alias');
@@ -197,6 +197,7 @@ describe('POST /v1/decisions', () => {
     const viaOpenRouter = await post(body());
     expect(viaOpenRouter.status).toBe(200);
     expect((await viaOpenRouter.json()).model).toBe('typesafe/jev-1.13-20261101');
+    expect(JSON.parse((await latestTrace()).responseMetaJson!).decisionsApi.resolvedModel).toBe('typesafe/jev-1.13-20261101');
     expect(calls.map((call) => call.url)).toEqual([TYPESAFE, OPENROUTER]);
     expect(calls[1]!.headers.get('authorization')).toBe('Bearer synthetic-openrouter-key');
     expect(calls[1]!.headers.get('x-openrouter-title')).toBe('Emberpath Decisions');
@@ -250,6 +251,39 @@ describe('POST /v1/decisions', () => {
     const response = await post(body({ model: 'gpt-6-luna' }));
     expect(response.status).toBe(503);
     expect((await response.json()).error).toMatchObject({ code: 'no_decisions_backend', message: expect.stringContaining('gpt-6-luna') });
+  });
+
+  it('follows Jev upgrades and rollbacks on the same deployment without changing the requested channel', async () => {
+    for (const model of ['jev-1.13.0', 'jev-1.14.0', 'jev-2.0.0', 'jev-1.13.0']) {
+      serve(TYPESAFE, () => Response.json({ ...jevResponse, model }));
+      const response = await post(body({ model: 'jev-latest' }), keys.quiet);
+      expect(response.status).toBe(200);
+      expect((await response.json()).model).toBe(model);
+      const trace = await latestTrace();
+      expect(trace.providerModel).toBe('jev-latest');
+      expect(JSON.parse(trace.responseMetaJson!).decisionsApi.resolvedModel).toBe(model);
+    }
+    expect(calls.map(call => call.url)).toEqual(Array(4).fill(TYPESAFE));
+    expect(calls.every(call => (call.body as { model: string }).model === 'jev-latest')).toBe(true);
+  });
+
+  it('does not retain free-form upstream model text in decision metadata', async () => {
+    serve(TYPESAFE, () => Response.json({ ...jevResponse, model: 'jev-1.2.3 synthetic canary' }));
+    await post(body({ model: 'jev-latest' }), keys.quiet);
+    expect((await latestTrace()).responseMetaJson).not.toContain('synthetic canary');
+  });
+
+  it('rejects a different release on a direct pinned TypeSafe request', async () => {
+    const request = body({ model: 'jev-1.13.0' });
+    const pinned = await post(request);
+    expect(pinned.status).toBe(200);
+    expect((await pinned.json()).model).toBe(request.model);
+    calls.length = 0;
+    serve(TYPESAFE, () => Response.json({ ...jevResponse, model: 'jev-1.14.0' }));
+    const mismatch = await post(request);
+    expect(mismatch.status).toBe(503);
+    expect(await mismatch.text()).not.toContain('jev-1.14.0');
+    expect(calls.map((call) => call.url)).toEqual([TYPESAFE]);
   });
 
   it('routes direct model names: gpt-6-luna to OpenAI and jev-latest to Jev', async () => {

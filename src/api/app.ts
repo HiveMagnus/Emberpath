@@ -1300,7 +1300,7 @@ async function executeDecisions(context: Context<{ Variables: AppVariables }>): 
     return fail(503, decisionsError(error, 'service_unavailable', 'decisions_backend_failed'), { error });
   }
 
-  const { entry, execution, responseText, answerTypes } = executed.result;
+  const { entry, execution, responseText, answerTypes, resolvedModel } = executed.result;
   const provider = entry.provider;
   const status = execution.response.status;
   const responseHeaders = copyResponseHeaders(execution.response.headers);
@@ -1320,7 +1320,7 @@ async function executeDecisions(context: Context<{ Variables: AppVariables }>): 
     chargeEstimatedUsage: execution.response.ok,
     pricing: 'input-only',
     responseBody: responseText,
-    responseMeta: { contentType, decisionsApi: { backend: entry.backend, answerTypes } },
+    responseMeta: { contentType, decisionsApi: { backend: entry.backend, answerTypes, ...(resolvedModel ? { resolvedModel } : {}) } },
   });
   requestDuration.observe({ plane: 'api', route: route.routeKey, method: route.method, provider: provider.slug }, Date.now() - startedAt);
   requestCounter.inc({ plane: 'api', route: route.routeKey, method: route.method, status: `${status}`, provider: provider.slug, outcome: execution.response.ok ? 'succeeded' : 'failed' });

@@ -6759,7 +6759,7 @@
   "info": {
     "description": "Model routing baseline and owned browser administration request/response contracts. Native provider proxy payloads remain provider-defined.",
     "title": "Emberpath API",
-    "version": "2.16.0"
+    "version": "2.16.1"
   },
   "openapi": "3.1.0",
   "paths": {

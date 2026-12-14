@@ -9,7 +9,7 @@ Emberpath lets application teams route OpenAI-compatible requests across model p
 ```sh
 docker run -d --name emberpath --network oathweave \
   -p 127.0.0.1:4020:4020 -p 127.0.0.1:9443:9443 -v emberpath-data:/data \
-  -v "$PWD/tls:/config/tls:ro" --env-file emberpath.env ghcr.io/hivemagnus/emberpath:2.16.0
+  -v "$PWD/tls:/config/tls:ro" --env-file emberpath.env ghcr.io/hivemagnus/emberpath:2.16.1
 ```
 
 **In Hive 4.** Emberpath runs on each Agent server. Oathweave on Ops handles browser sign-in.
@@ -36,7 +36,7 @@ Emberpath is managed through the admin API ([OpenAPI document](docs/openapi.json
 
 Emberpath 2.x ships only as a container image, `ghcr.io/hivemagnus/emberpath`, for
 `linux/amd64` and `linux/arm64`. Each release is tagged with its exact version (for example
-`2.16.0`; there is no `latest` tag), and its
+`2.16.1`; there is no `latest` tag), and its
 [GitHub release](https://github.com/HiveMagnus/Emberpath/releases) records the image digest.
 
 **With the Hive suite.** Emberpath is normally installed by `hive.sh`, the
@@ -81,10 +81,10 @@ NODE_EXTRA_CA_CERTS=/config/tls/server.crt
 EOF
 
 docker run --rm --network oathweave -v emberpath-data:/data -v "$PWD/tls:/config/tls:ro" \
-  --env-file emberpath.env ghcr.io/hivemagnus/emberpath:2.16.0 check
+  --env-file emberpath.env ghcr.io/hivemagnus/emberpath:2.16.1 check
 docker run -d --name emberpath --network oathweave \
   -p 127.0.0.1:4020:4020 -p 127.0.0.1:9443:9443 -v emberpath-data:/data \
-  -v "$PWD/tls:/config/tls:ro" --env-file emberpath.env ghcr.io/hivemagnus/emberpath:2.16.0
+  -v "$PWD/tls:/config/tls:ro" --env-file emberpath.env ghcr.io/hivemagnus/emberpath:2.16.1
 
 # Once it reports healthy
 curl --cacert tls/server.crt https://localhost:4020/health
@@ -832,6 +832,8 @@ for the second question) for Jev, and answers come back with the original
   Within each group, routing rules and provider priority decide the order (the
   seeded TypeSafe record ranks ahead of OpenRouter).
 - `model: "jev-latest"` (or a pinned Jev version): Jev backends only.
+  For direct TypeSafe pins such as `jev-1.13.0`, Emberpath rejects a response
+  reporting a different model version.
 - `model: "gpt-6-luna"`: OpenAI only.
 
 Fresh installs seed the `decision` alias (to `jev-latest`) with the rules
@@ -840,6 +842,17 @@ Fresh installs seed the `decision` alias (to `jev-latest`) with the rules
 refuses the alias on the chat endpoints. Existing installations manage aliases
 as routing revisions, so an admin adds them there (see below). They are never
 re-created on restart.
+
+### Following Jev updates
+
+Send `jev-latest` for a rolling Jev deployment. The upstream can advance or
+roll back between requests without changing the gateway configuration.
+The response reports the served model. Trace metadata retains the requested
+channel in `providerModel` and adds `decisionsApi.resolvedModel` in the response
+metadata for recognized numeric Jev releases. Group quality checks by served
+version. For a reproducible comparison or rollback, request an exact available
+TypeSafe release instead. A retired pin can fail. Clients should use their
+ordinary no-decision path when no compatible result is available.
 
 ### Enabling Jev
 

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## [2.16.1] - 2026-12-14
+
+- Reject a mismatched direct TypeSafe Jev release for an exact three-part version pin.
+  Keep rolling channels available across upgrades and record recognized served versions separately in traces.
+
 - The README and AGENTS.md name the published image, `ghcr.io/hivemagnus/emberpath`, and say that
   Hive 4 installs Emberpath on each Agent server.
 
