@@ -24,4 +24,4 @@ jobs:
     with:
       node-version: '26.15.0'
       images: >-
-        [{"name":"emberpath","version":"2.16.1","file":"Dockerfile"}]
+        [{"name":"emberpath","version":"2.16.2","file":"Dockerfile"}]
