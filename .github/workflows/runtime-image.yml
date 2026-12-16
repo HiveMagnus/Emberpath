@@ -1,0 +1,25 @@
+name: Runtime image
+on:
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - package-lock.json
+      - .github/workflows/runtime-image.yml
+permissions:
+  contents: read
+jobs:
+  offline-database:
+    name: Runtime database smoke (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build locally with offline migration and query checks
+        run: docker build --progress=plain .

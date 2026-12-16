@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## [2.16.2] - 2026-12-16
+
+- Refresh the Node HTTP adapter to 2.1.13. Refresh the development-only Vite lock.
+- Remove the development-only Prisma CLI and schema engines from production images. The image build now checks offline database initialization and generated-client queries.
+
 ## [2.16.1] - 2026-12-14
 
 - Reject a mismatched direct TypeSafe Jev release for an exact three-part version pin.
