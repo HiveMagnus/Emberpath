@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [2.16.3] - 2026-12-17
+
 ### Fixed
 
 - The Anthropic and Ollama stream translators no longer hold an unfinished upstream event
@@ -10,6 +12,13 @@
   upstream failure (`upstream_error`; `response.failed` for an Anthropic Responses API stream)
   and a `STREAM_FAILED` trace, and the upstream request is cancelled. Streams within the
   limit are relayed byte for byte as before.
+
+### Changed
+
+- Relayed streams and request bodies are copied less, and quota bookkeeping prepares its
+  statements once per connection. Relayed bytes, traces and metrics are unchanged.
+- The SQLite storage boundary and its patched-SQLite version check now come from the shared
+  HiveCommon 0.14.0 `/sqlite` module. Same driver, version floor and error codes.
 
 ## [2.16.2] - 2026-12-16
 
