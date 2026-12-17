@@ -9,7 +9,7 @@ Emberpath lets application teams route OpenAI-compatible requests across model p
 ```sh
 docker run -d --name emberpath --network oathweave \
   -p 127.0.0.1:4020:4020 -p 127.0.0.1:9443:9443 -v emberpath-data:/data \
-  -v "$PWD/tls:/config/tls:ro" --env-file emberpath.env ghcr.io/hivemagnus/emberpath:2.16.2
+  -v "$PWD/tls:/config/tls:ro" --env-file emberpath.env ghcr.io/hivemagnus/emberpath:2.16.3
 ```
 
 **In Hive 4.** Emberpath runs on each Agent server. Oathweave on Ops handles browser sign-in.
@@ -36,7 +36,7 @@ Emberpath is managed through the admin API ([OpenAPI document](docs/openapi.json
 
 Emberpath 2.x ships only as a container image, `ghcr.io/hivemagnus/emberpath`, for
 `linux/amd64` and `linux/arm64`. Each release is tagged with its exact version (for example
-`2.16.2`; there is no `latest` tag), and its
+`2.16.3`; there is no `latest` tag), and its
 [GitHub release](https://github.com/HiveMagnus/Emberpath/releases) records the image digest.
 
 **With the Hive suite.** Emberpath is normally installed by `hive.sh`, the
@@ -81,10 +81,10 @@ NODE_EXTRA_CA_CERTS=/config/tls/server.crt
 EOF
 
 docker run --rm --network oathweave -v emberpath-data:/data -v "$PWD/tls:/config/tls:ro" \
-  --env-file emberpath.env ghcr.io/hivemagnus/emberpath:2.16.2 check
+  --env-file emberpath.env ghcr.io/hivemagnus/emberpath:2.16.3 check
 docker run -d --name emberpath --network oathweave \
   -p 127.0.0.1:4020:4020 -p 127.0.0.1:9443:9443 -v emberpath-data:/data \
-  -v "$PWD/tls:/config/tls:ro" --env-file emberpath.env ghcr.io/hivemagnus/emberpath:2.16.2
+  -v "$PWD/tls:/config/tls:ro" --env-file emberpath.env ghcr.io/hivemagnus/emberpath:2.16.3
 
 # Once it reports healthy
 curl --cacert tls/server.crt https://localhost:4020/health

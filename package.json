@@ -1,6 +1,6 @@
 {
   "name": "@hivemagnus/emberpath",
-  "version": "2.16.2",
+  "version": "2.16.3",
   "description": "Emberpath: OpenAI-compatible model routing, providers, quotas and telemetry.",
   "keywords": [
     "hive",
