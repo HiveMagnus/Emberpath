@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 
 const directory = mkdtempSync(join(tmpdir(), 'emberpath-hardening-'));
 vi.stubEnv('DATABASE_URL', 'file:' + join(directory, 'router.db'));
@@ -480,5 +481,48 @@ describe('Ollama native output limits under token budgets', () => {
     const response = await app.request('/api/tags', { headers: { authorization: `Bearer ${cappedKey}` } });
     expect(response.status).toBe(200);
     expect(calls).toEqual([OLLAMA_TAGS]);
+  });
+});
+
+describe('request bodies', () => {
+  const body = JSON.stringify({ model: 'synthetic-model', messages: [{ role: 'user', content: 'héllo 😀 '.repeat(500) }] });
+  const bytes = new TextEncoder().encode(body);
+  /** A body with no declared length, delivered in small pieces. */
+  const streamed = (data: Uint8Array) => new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (let index = 0; index < data.length; index += 97) controller.enqueue(data.slice(index, index + 97));
+      controller.close();
+    },
+  });
+  const send = (target: ReturnType<typeof createApiApp>, data: BodyInit, headers: Record<string, string> = {}) => target.request('/v1/chat/completions', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${clientKey}`, 'content-type': 'application/json', ...headers },
+    body: data,
+    duplex: 'half',
+  } as RequestInit);
+
+  it('reach the provider byte for byte, streamed without a length or compressed', async () => {
+    const forwarded: string[] = [];
+    upstreams.set(PRIMARY, (init) => { forwarded.push(Buffer.from(init.body as Uint8Array).toString('utf8')); return completion('ok'); });
+    for (const response of [await send(app, streamed(bytes)), await send(app, gzipSync(bytes), { 'content-encoding': 'gzip' })]) {
+      expect(response.status).toBe(200);
+    }
+    expect(forwarded).toEqual([body, body]);
+  });
+
+  it('over the size limit are refused before any provider is called, also without a length', async () => {
+    const env = loadEnv();
+    const limit = env.MAX_REQUEST_BODY_BYTES;
+    env.MAX_REQUEST_BODY_BYTES = 4096;
+    try {
+      const limited = createApiApp();
+      for (const response of [await send(limited, streamed(bytes)), await send(limited, body)]) {
+        expect(response.status).toBe(413);
+        expect(await response.json()).toEqual({ error: 'Request body too large' });
+      }
+    } finally {
+      env.MAX_REQUEST_BODY_BYTES = limit;
+    }
+    expect(calls).toEqual([]);
   });
 });

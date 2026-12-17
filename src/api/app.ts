@@ -250,7 +250,6 @@ async function buildRouteRequest(
   endpointKind: EndpointKind,
   options: { routingTrait?: string; upstreamPath?: string } = {},
 ): Promise<RouteRequest> {
-  const rawRequest = context.req.raw.clone();
   const method = context.req.method;
   // The path of the route that matched, not the request's spelling of it: an encoded
   // character (`/api/tag%73`) reaches the same handler, and route rules, output limits and
@@ -265,7 +264,8 @@ async function buildRouteRequest(
   let requestBodyJson: unknown;
 
   if (!['GET', 'HEAD'].includes(method)) {
-    const arrayBuffer = await rawRequest.arrayBuffer();
+    // Nothing else reads the inbound body, so it is read once rather than teed by a clone.
+    const arrayBuffer = await context.req.raw.arrayBuffer();
     if (arrayBuffer.byteLength > 0) {
       bodyBuffer = await decodeInferenceBody(new Uint8Array(arrayBuffer), context.req.header('content-encoding'), loadEnv().MAX_REQUEST_BODY_BYTES);
     }
@@ -326,8 +326,7 @@ async function buildRouteRequest(
     requestBodyText,
     requestBodyJson,
     bodyBuffer,
-    // The inbound request's own signal: a clone's signal only follows it while the clone is
-    // still referenced, so a client disconnect could be missed once the clone was collected.
+    // The inbound request's own signal: it follows the client connection for the whole request.
     signal: context.req.raw.signal,
   };
 }
