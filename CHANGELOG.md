@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Fixed
+
+- The Anthropic and Ollama stream translators no longer hold an unfinished upstream event
+  without limit. An event (or Ollama NDJSON line) larger than 1 MiB, the suite's shared SSE
+  event limit, ends the stream with the error event each translator already sends for an
+  upstream failure (`upstream_error`; `response.failed` for an Anthropic Responses API stream)
+  and a `STREAM_FAILED` trace, and the upstream request is cancelled. Streams within the
+  limit are relayed byte for byte as before.
+
 ## [2.16.2] - 2026-12-16
 
 - Refresh the Node HTTP adapter to 2.1.13. Refresh the development-only Vite lock.

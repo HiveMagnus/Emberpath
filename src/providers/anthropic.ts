@@ -5,7 +5,7 @@ import { prettyJson } from '../utils/json.js';
 import { isRecord } from '../utils/values.js';
 import { parseAnthropicModels } from './model-parsers.js';
 import type { DiscoveredModel, ProviderAdapter, ProviderExecution, ProviderRuntime, RouteRequest } from './types.js';
-import { providerFetch } from './upstream-fetch.js';
+import { MAX_UPSTREAM_EVENT_BYTES, providerFetch } from './upstream-fetch.js';
 
 /**
  * Translation between the OpenAI Chat Completions / Responses APIs and the Anthropic
@@ -415,6 +415,12 @@ export class AnthropicStreamTranslator {
     return this.handle({ type: 'error', error: { type: 'upstream_incomplete', message: 'The upstream stream ended before the answer was complete' } });
   }
 
+  /** The events that end a stream whose upstream sent an event larger than the gateway holds. */
+  eventTooLarge(): string {
+    if (this.state !== 'open') return '';
+    return this.handle({ type: 'error', error: { type: 'upstream_error', message: `The upstream stream sent an event larger than ${MAX_UPSTREAM_EVENT_BYTES} bytes` } });
+  }
+
   handle(data: Json): string {
     const type = typeof data.type === 'string' ? data.type : '';
     if (type === 'message_start' && isRecord(data.message)) {
@@ -551,6 +557,12 @@ function eventData(block: string): string | undefined {
   return lines.length > 0 ? lines.join('\n') : undefined;
 }
 
+/**
+ * The most an unfinished event may hold beyond `MAX_UPSTREAM_EVENT_BYTES`: the start of the
+ * blank line that ends it (`\r\n\r`), so an event at the limit passes however it is split.
+ */
+const BLANK_LINE_START_BYTES = 3;
+
 function translateStream(upstream: ReadableStream<Uint8Array>, translator: AnthropicStreamTranslator): { stream: ReadableStream<Uint8Array>; tracePromise: Promise<StreamTrace> } {
   const reader = upstream.getReader();
   const decoder = new TextDecoder();
@@ -588,6 +600,10 @@ function translateStream(upstream: ReadableStream<Uint8Array>, translator: Anthr
           buffer = done ? '' : events.pop() ?? '';
           let output = '';
           for (const block of events) {
+            if (Buffer.byteLength(block) > MAX_UPSTREAM_EVENT_BYTES) {
+              output += translator.eventTooLarge();
+              break;
+            }
             const data = eventData(block);
             if (!data) continue;
             let parsed: unknown;
@@ -598,6 +614,12 @@ function translateStream(upstream: ReadableStream<Uint8Array>, translator: Anthr
             }
             if (isRecord(parsed)) output += translator.handle(parsed);
             if (translator.state !== 'open') break;
+          }
+          // An event still unfinished past the limit is never relayed: holding more of it would
+          // let the upstream grow this buffer without bound.
+          if (translator.state === 'open' && Buffer.byteLength(buffer) > MAX_UPSTREAM_EVENT_BYTES + BLANK_LINE_START_BYTES) {
+            buffer = '';
+            output += translator.eventTooLarge();
           }
           // An upstream that ends without `message_stop` is reported to the client as a failure.
           if (done) output += translator.truncated();

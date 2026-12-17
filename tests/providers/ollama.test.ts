@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ProviderKind } from '../../src/generated/prisma/client.js';
 import { OllamaAdapter } from '../../src/providers/ollama.js';
 import type { ProviderRuntime, RouteRequest } from '../../src/providers/types.js';
+import { MAX_UPSTREAM_EVENT_BYTES } from '../../src/providers/upstream-fetch.js';
 import { buildRuntime } from '../fixtures/routing-runtime.js';
 
 function route(overrides: Partial<RouteRequest> = {}): RouteRequest {
@@ -118,6 +119,63 @@ describe('providers/ollama', () => {
     expect(text).toContain('data: {"error":{"message":"out of memory","type":"upstream_error"}}');
     expect(text).not.toContain('never');
     expect(await execution.tracePromise!).toMatchObject({ responseBody: 'partial', errored: true });
+  });
+
+  describe('upstream line size limit', () => {
+    const LIMIT = MAX_UPSTREAM_EVENT_BYTES;
+    const CHUNK = 64 * 1024;
+    const tooLarge = `data: ${JSON.stringify({ error: { message: `The upstream stream sent a line larger than ${LIMIT} bytes`, type: 'upstream_error' } })}\n\n`;
+    const encoder = new TextEncoder();
+    /** A content line of exactly `bytes` UTF-8 bytes (without its newline), with multi-byte text. */
+    const contentLine = (bytes: number) => {
+      const shell = (content: string) => JSON.stringify({ message: { content } });
+      const room = bytes - Buffer.byteLength(shell(''));
+      const unit = 'héllo wörld \u{1F642} ';
+      let content = unit.repeat(Math.floor(room / Buffer.byteLength(unit)));
+      content += 'x'.repeat(room - Buffer.byteLength(content));
+      expect(Buffer.byteLength(shell(content))).toBe(bytes);
+      return { text: shell(content), content };
+    };
+    const pieces = (bytes: Uint8Array, size: number) => Array.from({ length: Math.ceil(bytes.length / size) }, (_, index) => bytes.slice(index * size, (index + 1) * size));
+
+    it('ends a stream whose upstream never finishes a line once the line passes the limit, without reading the rest', async () => {
+      const body = upstreamBody([
+        line({ message: { content: 'partial' } }),
+        encoder.encode('{"message":{"content":"'),
+        ...Array.from({ length: 40 }, () => encoder.encode('x'.repeat(CHUNK))),
+      ]);
+      vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(body.stream, { status: 200 }));
+
+      const execution = await new OllamaAdapter().execute(route(), provider());
+      const text = await execution.response.text();
+
+      expect(text).toContain('"content":"partial"');
+      expect(text.endsWith(tooLarge)).toBe(true);
+      expect(text).not.toContain('[DONE]');
+      expect(await execution.tracePromise!).toMatchObject({ responseBody: 'partial', errored: true });
+      // The gateway stops reading just past the limit and cancels the upstream request.
+      expect(body.state.pulls).toBeLessThanOrEqual(Math.ceil(LIMIT / CHUNK) + 4);
+      expect(body.state.cancelled).toBe(true);
+    });
+
+    it('relays a line exactly at the limit and ends the stream on a finished line over it, however the upstream splits them', async () => {
+      const atLimit = contentLine(LIMIT);
+      const overLimit = contentLine(LIMIT + 1);
+      for (const split of [(bytes: Uint8Array) => [bytes], (bytes: Uint8Array) => pieces(bytes, 7001)]) {
+        const fits = upstreamBody(split(encoder.encode(`${atLimit.text}\n${JSON.stringify({ done: true })}\n`)));
+        vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(fits.stream, { status: 200 }));
+        const relayed = await new OllamaAdapter().execute(route(), provider());
+        const text = await relayed.response.text();
+        expect(text.endsWith('data: [DONE]\n\n')).toBe(true);
+        expect(await relayed.tracePromise!).toMatchObject({ responseBody: atLimit.content });
+
+        const tooBig = upstreamBody(split(encoder.encode(`${overLimit.text}\n${JSON.stringify({ done: true })}\n`)));
+        vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(tooBig.stream, { status: 200 }));
+        const refused = await new OllamaAdapter().execute(route(), provider());
+        expect(await refused.response.text()).toBe(tooLarge);
+        expect((await refused.tracePromise!).errored).toBe(true);
+      }
+    });
   });
 
   it('sends the configured credential and default headers on translated and native calls', async () => {

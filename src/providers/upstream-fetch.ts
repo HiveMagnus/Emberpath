@@ -1,3 +1,13 @@
+import { DEFAULT_MAX_SSE_EVENT_BYTES } from '@hivemagnus/hive-common/sse';
+
+/**
+ * The most of one upstream stream event (an SSE event, or an NDJSON line) a translating
+ * adapter holds while it waits for the event's end: the suite's shared SSE event limit
+ * (1 MiB, UTF-8). A larger event ends the stream as an upstream failure, so an upstream
+ * that never ends an event cannot grow the gateway's memory without bound.
+ */
+export const MAX_UPSTREAM_EVENT_BYTES = DEFAULT_MAX_SSE_EVENT_BYTES;
+
 /**
  * Every request that carries a provider credential goes through here. Redirects are not
  * followed: the HTTP client drops `Authorization` on a cross-origin redirect but forwards any

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ProviderKind } from '../../src/generated/prisma/client.js';
 import { AnthropicAdapter, buildAnthropicRequest } from '../../src/providers/anthropic.js';
 import type { EndpointKind, ProviderRuntime, RouteRequest } from '../../src/providers/types.js';
+import { MAX_UPSTREAM_EVENT_BYTES } from '../../src/providers/upstream-fetch.js';
 import { buildRuntime } from '../fixtures/routing-runtime.js';
 
 function route(body: Record<string, unknown>, endpointKind: EndpointKind = 'v1.chat.completions'): RouteRequest {
@@ -73,6 +74,44 @@ function sseResponse(events: ReadonlyArray<readonly [string, unknown]>, splitAt?
   const body = sseBody(events, splitAt);
   return { response: new Response(body.stream, { status: 200, headers: { 'content-type': 'text/event-stream' } }), state: body.state };
 }
+
+/** An upstream that sends these exact chunks, one per read, recording reads and cancellation. */
+function chunkedResponse(chunks: ReadonlyArray<string | Uint8Array>) {
+  const encoder = new TextEncoder();
+  const pending = [...chunks];
+  const state = { pulls: 0, cancelled: false };
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      state.pulls += 1;
+      const chunk = pending.shift();
+      if (chunk === undefined) controller.close();
+      else controller.enqueue(typeof chunk === 'string' ? encoder.encode(chunk) : chunk);
+    },
+    cancel() { state.cancelled = true; },
+  }, { highWaterMark: 0 });
+  return { response: new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } }), state };
+}
+
+/** `bytes` split into pieces of `size` bytes, so multi-byte characters straddle the pieces. */
+function pieces(bytes: Uint8Array, size: number): Uint8Array[] {
+  const out: Uint8Array[] = [];
+  for (let start = 0; start < bytes.length; start += size) out.push(bytes.slice(start, start + size));
+  return out;
+}
+
+/** A `text_delta` event block (without its blank line) of exactly `bytes` UTF-8 bytes, with multi-byte text. */
+function textDeltaBlock(bytes: number): { block: string; text: string } {
+  const shell = (text: string) => `event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } })}`;
+  const room = bytes - Buffer.byteLength(shell(''));
+  const unit = 'héllo wörld \u{1F642} ';
+  let text = unit.repeat(Math.floor(room / Buffer.byteLength(unit)));
+  text += 'x'.repeat(room - Buffer.byteLength(text));
+  const block = shell(text);
+  expect(Buffer.byteLength(block)).toBe(bytes);
+  return { block, text };
+}
+
+const sseEvent = ([event, data]: readonly [string, unknown]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 
 function dataEvents(text: string): unknown[] {
   return text.split('\n\n').flatMap((block) => {
@@ -373,6 +412,80 @@ describe('providers/anthropic adapter', () => {
     await reader.cancel();
     expect((await execution.tracePromise!).errored).toBe(true);
     expect(upstream.state.cancelled).toBe(true);
+  });
+
+  describe('upstream event size limit', () => {
+    const LIMIT = MAX_UPSTREAM_EVENT_BYTES;
+    const CHUNK = 64 * 1024;
+    const tooLarge = { error: { message: `The upstream stream sent an event larger than ${LIMIT} bytes`, type: 'upstream_error' } };
+    /** Three whole events, then an event that never ends: 40 chunks of 64 KiB (2.5 MiB) and no blank line. */
+    const endless = () => [
+      sseEvent(TOOL_STREAM[0]) + sseEvent(TOOL_STREAM[1]) + sseEvent(['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Hi' } }]),
+      'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"',
+      ...Array.from({ length: 40 }, () => 'x'.repeat(CHUNK)),
+    ];
+
+    it('ends a stream whose upstream never finishes an event once the event passes the limit, without reading the rest', async () => {
+      const upstream = chunkedResponse(endless());
+      vi.spyOn(globalThis, 'fetch').mockResolvedValue(upstream.response);
+      const execution = await new AnthropicAdapter().execute(route({ stream: true, messages: [{ role: 'user', content: 'hi' }] }), provider());
+      const events = dataEvents(await execution.response.text()) as Array<any>;
+
+      expect(events.flatMap((event) => (event.choices?.[0]?.delta?.content ? [event.choices[0].delta.content] : [])).join('')).toBe('Hi');
+      expect(events.at(-1)).toEqual(tooLarge);
+      expect(events).not.toContain('[DONE]');
+      const trace = await execution.tracePromise!;
+      expect(trace.errored).toBe(true);
+      expect(trace.responseBody).toBe('Hi');
+      // The gateway stops reading just past the limit and cancels the upstream request.
+      expect(upstream.state.pulls).toBeLessThanOrEqual(Math.ceil(LIMIT / CHUNK) + 4);
+      expect(upstream.state.cancelled).toBe(true);
+    });
+
+    it('ends an oversized Responses stream with response.failed', async () => {
+      vi.spyOn(globalThis, 'fetch').mockResolvedValue(chunkedResponse(endless()).response);
+      const execution = await new AnthropicAdapter().execute(route({ stream: true, input: 'hi' }, 'v1.responses'), provider());
+      const events = dataEvents(await execution.response.text()) as Array<any>;
+      expect(events.at(-1)).toMatchObject({ type: 'response.failed', response: { status: 'failed', error: { code: 'upstream_error', message: tooLarge.error.message } } });
+      expect((await execution.tracePromise!).errored).toBe(true);
+    });
+
+    it('ends the stream on a finished event over the limit, however the upstream splits it', async () => {
+      const { block } = textDeltaBlock(LIMIT + 1);
+      const body = new TextEncoder().encode(`${sseEvent(TOOL_STREAM[0])}${sseEvent(TOOL_STREAM[1])}${block}\n\n${sseEvent(TOOL_STREAM.at(-1)!)}`);
+      for (const chunks of [[body], pieces(body, 7001)]) {
+        vi.spyOn(globalThis, 'fetch').mockResolvedValue(chunkedResponse(chunks).response);
+        const execution = await new AnthropicAdapter().execute(route({ stream: true, messages: [{ role: 'user', content: 'hi' }] }), provider());
+        const events = dataEvents(await execution.response.text()) as Array<any>;
+        expect(events.at(-1)).toEqual(tooLarge);
+        expect(events).not.toContain('[DONE]');
+        expect((await execution.tracePromise!).errored).toBe(true);
+      }
+    });
+
+    it('relays an event exactly at the limit byte for byte, however the upstream splits it', async () => {
+      const { block, text } = textDeltaBlock(LIMIT);
+      const head = `${sseEvent(TOOL_STREAM[0])}${sseEvent(TOOL_STREAM[1])}${block}\r\n\r`;
+      const tail = `\n${sseEvent(TOOL_STREAM[5])}${sseEvent(['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 9 } }])}${sseEvent(TOOL_STREAM.at(-1)!)}`;
+      const encoder = new TextEncoder();
+      const splits = [
+        [head + tail],
+        // The unfinished event plus the start of its blank line arrive first.
+        [head, tail],
+        pieces(encoder.encode(head + tail), 7001),
+      ];
+      for (const chunks of splits) {
+        vi.spyOn(globalThis, 'fetch').mockResolvedValue(chunkedResponse(chunks).response);
+        const execution = await new AnthropicAdapter().execute(route({ stream: true, messages: [{ role: 'user', content: 'hi' }] }), provider());
+        const output = await execution.response.text();
+        const created = (dataEvents(output)[0] as { created: number }).created;
+        const chunk = (delta: unknown, finish: string | null = null) => `data: ${JSON.stringify({ id: 'msg_01', object: 'chat.completion.chunk', created, model: 'claude-test', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+        expect(output).toBe(chunk({ role: 'assistant', content: '' }) + chunk({ content: text }) + chunk({}, 'stop') + 'data: [DONE]\n\n');
+        const trace = await execution.tracePromise!;
+        expect(trace.errored).toBeUndefined();
+        expect(trace.responseBody).toBe(text);
+      }
+    });
   });
 
   it('returns an upstream error status untranslated so failover can act on it', async () => {
