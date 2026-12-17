@@ -224,7 +224,9 @@ the link. See
   requests: a slot is held until the response body, stream included, has ended.
   The wait for a slot can be bounded in length and time, and a request turned
   away tries the next provider
-  ([settings](#provider-queues-circuit-breaker-and-upstream-headers)).
+  ([settings](#provider-queues-circuit-breaker-and-upstream-headers)). A
+  translated stream (`ANTHROPIC`, `OLLAMA`) whose provider sends a single event or
+  line larger than 1 MiB ends with an `upstream_error` event and a `STREAM_FAILED` trace.
 - **Observability**: per-request traces (body capture is configurable) that
   link to the agent execution that made the call and list every provider attempt,
   Prometheus metrics, optional OpenTelemetry export, estimated usage when the

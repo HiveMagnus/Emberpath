@@ -3,7 +3,7 @@ import type { DiscoveredModel, ProviderAdapter, ProviderExecution, ProviderRunti
 import type { UsageSnapshot } from '../telemetry/tracing.js';
 import { parseOllamaTags } from './model-parsers.js';
 import { shouldForwardClientHeader } from '../security/headers.js';
-import { providerFetch } from './upstream-fetch.js';
+import { MAX_UPSTREAM_EVENT_BYTES, providerFetch } from './upstream-fetch.js';
 
 function baseUrl(provider: ProviderRuntime): string {
   return provider.baseUrl.replace(/\/$/, '');
@@ -307,8 +307,17 @@ export class OllamaAdapter implements ProviderAdapter {
       });
     };
 
-    /** Translate one NDJSON line. Returns 'error' when Ollama reported a failure. */
+    const relayError = (controller: ReadableStreamDefaultController<Uint8Array>, message: string): void => {
+      controller.enqueue(encoder.encode(`data: ${JSON.stringify({ error: { message, type: 'upstream_error' } })}\n\n`));
+    };
+    const lineTooLarge = `The upstream stream sent a line larger than ${MAX_UPSTREAM_EVENT_BYTES} bytes`;
+
+    /** Translate one NDJSON line. Returns 'error' when Ollama reported a failure or sent a line over the limit. */
     const relayLine = (controller: ReadableStreamDefaultController<Uint8Array>, line: string): 'sent' | 'none' | 'error' => {
+      if (Buffer.byteLength(line) > MAX_UPSTREAM_EVENT_BYTES) {
+        relayError(controller, lineTooLarge);
+        return 'error';
+      }
       if (!line.trim()) {
         return 'none';
       }
@@ -320,8 +329,7 @@ export class OllamaAdapter implements ProviderAdapter {
       };
 
       if (json.error) {
-        const message = typeof json.error === 'string' ? json.error : 'Ollama reported a stream error';
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ error: { message, type: 'upstream_error' } })}\n\n`));
+        relayError(controller, typeof json.error === 'string' ? json.error : 'Ollama reported a stream error');
         return 'error';
       }
 
@@ -367,6 +375,13 @@ export class OllamaAdapter implements ProviderAdapter {
             buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
             const lines = buffer.split('\n');
             buffer = done ? '' : lines.pop() ?? '';
+            // A line still unfinished past the limit is never relayed: holding more of it would
+            // let the upstream grow this buffer without bound. Handed on as the last line, it ends
+            // the stream with the too-large error after the lines before it.
+            if (Buffer.byteLength(buffer) > MAX_UPSTREAM_EVENT_BYTES) {
+              lines.push(buffer);
+              buffer = '';
+            }
 
             let sent = false;
             for (const line of lines) {
