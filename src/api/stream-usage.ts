@@ -25,10 +25,13 @@ export function withStreamUsageRequest(route: RouteRequest): RouteRequest {
 /** Events longer than this are relayed without being inspected. */
 const MAX_INSPECTED_EVENT_BYTES = 65_536;
 
+const decoder = new TextDecoder();
+
 /** A usage-only chunk: `choices` is empty and `usage` is an object. */
 function isUsageOnlyEvent(event: Uint8Array): boolean {
-  const text = new TextDecoder().decode(event);
-  if (!text.includes('"usage"')) return false;
+  // The key is ASCII, so it is in the bytes exactly when it is in the decoded text.
+  if (!Buffer.from(event.buffer, event.byteOffset, event.byteLength).includes('"usage"')) return false;
+  const text = decoder.decode(event);
   for (const line of text.split(/\r?\n/u)) {
     if (!line.startsWith('data:')) continue;
     try {
@@ -69,15 +72,20 @@ export function withoutUsageOnlyEvents(source: ReadableStream<Uint8Array>): Read
             controller.close();
             return;
           }
-          const joined = new Uint8Array(pending.length + value.length);
-          joined.set(pending);
-          joined.set(value, pending.length);
+          // Events are handed on as views of the chunk they arrived in (or of a fresh joined
+          // copy when an event spans chunks); neither is written to again.
+          let joined = value;
+          if (pending.length > 0) {
+            joined = new Uint8Array(pending.length + value.length);
+            joined.set(pending);
+            joined.set(value, pending.length);
+          }
           let start = 0;
           let emitted = false;
           for (let end = eventEnd(joined, start); end !== -1; end = eventEnd(joined, start)) {
             const event = joined.subarray(start, end);
             if (event.length > MAX_INSPECTED_EVENT_BYTES || !isUsageOnlyEvent(event)) {
-              controller.enqueue(event.slice());
+              controller.enqueue(event);
               emitted = true;
             }
             start = end;
