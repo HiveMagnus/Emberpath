@@ -1,6 +1,7 @@
 import type { ProviderRuntime } from '../providers/types.js';
 import { prisma } from '../storage/client.js';
 import { safeJsonParse } from '../utils/json.js';
+import { clamp } from '../utils/values.js';
 
 export type RoutingGoal = 'balanced' | 'cheapest' | 'fastest' | 'highest-quality';
 
@@ -21,10 +22,6 @@ export const DEFAULT_ROUTING_OBJECTIVE: RoutingObjectiveConfig = {
   throughputWeight: 1,
   missingPricePenalty: 0,
 };
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, value));
-}
 
 function finiteNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;

@@ -6,6 +6,7 @@ import { buildProviderCreateData } from './runtime.js';
 import type { UsageSnapshot } from '../telemetry/tracing.js';
 import type { ProviderAdapter, ProviderExecution, ProviderRuntime, RouteRequest } from './types.js';
 import { providerFetch } from './upstream-fetch.js';
+import { isRecord } from '../utils/values.js';
 
 export const CODEX_OAUTH_CLIENT_ID = 'app_EMoamEEZ73f0CkXaXp7hrann';
 export const CODEX_OAUTH_ISSUER = 'https://auth.openai.com';
@@ -80,10 +81,6 @@ function redirectUri(issuer = CODEX_OAUTH_ISSUER): string {
   return `${issuer.replace(/\/$/, '')}/deviceauth/callback`;
 }
 
-function isObject(value: unknown): value is JsonObject {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 function parseInterval(value: unknown): number {
   if (typeof value === 'number' && Number.isFinite(value)) {
     return Math.max(1, Math.round(value));
@@ -113,7 +110,7 @@ function parseJwtClaims(token: string | undefined): JsonObject {
   }
   try {
     const parsed = JSON.parse(base64UrlDecode(payload)) as unknown;
-    return isObject(parsed) ? parsed : {};
+    return isRecord(parsed) ? parsed : {};
   } catch {
     return {};
   }
@@ -122,7 +119,7 @@ function parseJwtClaims(token: string | undefined): JsonObject {
 function authClaims(token: string | undefined): JsonObject {
   const claims = parseJwtClaims(token);
   const nested = claims['https://api.openai.com/auth'];
-  return isObject(nested) ? nested : claims;
+  return isRecord(nested) ? nested : claims;
 }
 
 function stringClaim(claims: JsonObject, key: string): string | undefined {
@@ -143,7 +140,7 @@ export function parseCodexTokenBundle(secret: string | undefined): CodexOAuthTok
 
   try {
     const parsed = JSON.parse(secret) as unknown;
-    if (!isObject(parsed) || typeof parsed.accessToken !== 'string' || !parsed.accessToken.trim()) {
+    if (!isRecord(parsed) || typeof parsed.accessToken !== 'string' || !parsed.accessToken.trim()) {
       return null;
     }
 
@@ -468,7 +465,7 @@ function contentToText(content: unknown): string {
   }
   return content
     .map((part) => {
-      if (!isObject(part)) return '';
+      if (!isRecord(part)) return '';
       const text = part.text;
       return typeof text === 'string' ? text : '';
     })
@@ -481,13 +478,13 @@ function defaultCodexInstructions(): string {
 }
 
 function requestBodyObject(route: RouteRequest): JsonObject {
-  if (isObject(route.requestBodyJson)) {
+  if (isRecord(route.requestBodyJson)) {
     return route.requestBodyJson;
   }
   if (route.requestBodyText) {
     try {
       const parsed = JSON.parse(route.requestBodyText) as unknown;
-      return isObject(parsed) ? parsed : {};
+      return isRecord(parsed) ? parsed : {};
     } catch {
       return {};
     }
@@ -523,7 +520,7 @@ function buildResponsesBody(route: RouteRequest): JsonObject {
 
   const messages = Array.isArray(input.messages) ? input.messages : [];
   const instructions = messages
-    .filter((message) => isObject(message) && (message.role === 'system' || message.role === 'developer'))
+    .filter((message) => isRecord(message) && (message.role === 'system' || message.role === 'developer'))
     .map((message) => contentToText((message as JsonObject).content))
     .filter(Boolean)
     .join('\n\n') || defaultCodexInstructions();
@@ -531,7 +528,7 @@ function buildResponsesBody(route: RouteRequest): JsonObject {
   return {
     model,
     input: messages
-      .filter(isObject)
+      .filter(isRecord)
       .filter((message) => message.role !== 'system' && message.role !== 'developer')
       .map((message) => ({
         role: typeof message.role === 'string' ? message.role : 'user',
@@ -552,9 +549,9 @@ function extractOutputText(payload: JsonObject): string {
   }
 
   const choices = payload.choices;
-  if (Array.isArray(choices) && isObject(choices[0])) {
+  if (Array.isArray(choices) && isRecord(choices[0])) {
     const message = choices[0].message;
-    if (isObject(message) && typeof message.content === 'string') {
+    if (isRecord(message) && typeof message.content === 'string') {
       return message.content;
     }
   }
@@ -566,11 +563,11 @@ function extractOutputText(payload: JsonObject): string {
 
   const chunks: string[] = [];
   for (const item of output) {
-    if (!isObject(item)) continue;
+    if (!isRecord(item)) continue;
     const content = item.content;
     if (!Array.isArray(content)) continue;
     for (const part of content) {
-      if (!isObject(part)) continue;
+      if (!isRecord(part)) continue;
       const text = typeof part.text === 'string'
         ? part.text
         : typeof part.output_text === 'string'
@@ -584,7 +581,7 @@ function extractOutputText(payload: JsonObject): string {
 
 function usageFromPayload(payload: JsonObject): UsageSnapshot | undefined {
   const usage = payload.usage;
-  if (!isObject(usage)) {
+  if (!isRecord(usage)) {
     return undefined;
   }
   const numberValue = (key: string): number | undefined => {
@@ -618,7 +615,7 @@ function extractStreamEventText(payload: JsonObject): { delta?: string; final?: 
     : typeof payload.text === 'string' && type.includes('delta')
       ? payload.text
       : undefined;
-  const response = isObject(payload.response) ? payload.response : undefined;
+  const response = isRecord(payload.response) ? payload.response : undefined;
   const final = response ? extractOutputText(response) : extractOutputText(payload);
   const usage = response ? usageFromPayload(response) : usageFromPayload(payload);
   return {
@@ -646,7 +643,7 @@ function parseCodexStreamPayload(text: string): { outputText: string; usage?: Us
 
     try {
       const parsed = JSON.parse(data) as unknown;
-      if (!isObject(parsed)) {
+      if (!isRecord(parsed)) {
         continue;
       }
       rawEvents.push(parsed);
@@ -698,7 +695,7 @@ function responsesApiResponse(route: RouteRequest, outputText: string, usage: Us
 function chatCompletionResponse(route: RouteRequest, payload: JsonObject): Response {
   const id = typeof payload.id === 'string' ? payload.id : `chatcmpl-${route.requestId}`;
   const model = route.model ?? CODEX_DEFAULT_MODEL;
-  const usage = isObject(payload.usage) ? payload.usage : undefined;
+  const usage = isRecord(payload.usage) ? payload.usage : undefined;
   const body = {
     id,
     object: 'chat.completion',

@@ -2,6 +2,7 @@ import { ProviderKind } from '../generated/prisma/client.js';
 import { peekStreamStart } from '../api/stream-failover.js';
 import type { UsageSnapshot } from '../telemetry/tracing.js';
 import { prettyJson } from '../utils/json.js';
+import { isRecord } from '../utils/values.js';
 import { parseAnthropicModels } from './model-parsers.js';
 import type { DiscoveredModel, ProviderAdapter, ProviderExecution, ProviderRuntime, RouteRequest } from './types.js';
 import { providerFetch } from './upstream-fetch.js';
@@ -71,10 +72,6 @@ interface AnthropicUsage {
 
 /** Output allowance when the caller names none; matches the quota reservation default. */
 const DEFAULT_MAX_TOKENS = 4096;
-
-function isRecord(value: unknown): value is Json {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
 
 function count(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0;

@@ -1,14 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import type { Context, MiddlewareHandler } from 'hono';
+import type { MiddlewareHandler } from 'hono';
 import { createRequestContext, runWithRequestContext } from '@hivemagnus/hive-common/context';
 import type { AppVariables } from '../types/app.js';
 
 const HIVE_REQUEST_ID_HEADER = 'x-hive-request-id';
 const REQUEST_ID_HEADER = 'x-request-id';
-
-export function getRequestId(c: Context<{ Variables: AppVariables }>): string {
-  return c.get('requestId');
-}
 
 export interface RequestIdOptions {
   /**

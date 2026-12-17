@@ -14,6 +14,7 @@ import { z } from 'zod';
 import { ProviderKind } from '../generated/prisma/client.js';
 import type { EndpointKind, RouteRequest } from '../providers/types.js';
 import type { UsageSnapshot } from './tracing.js';
+import { isRecord } from '../utils/values.js';
 
 export const COGNITIVE_SIGNALS_SCHEMA = 'emberpath-cognitive-signals/1';
 /** The request body field a client sets to opt in. Never forwarded upstream. */
@@ -138,10 +139,6 @@ export interface CognitiveSignalsEnvelope {
     stability?: Signal<StabilityValue>;
     reasoningBudget?: Signal<ReasoningBudgetValue>;
   };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
 export type TelemetryParseResult =

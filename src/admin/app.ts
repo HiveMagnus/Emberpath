@@ -2,10 +2,8 @@ import { SERVICE_CAPABILITIES } from '../status/capabilities.js';
 import {providerWriteErrorCodes, routingTestRequestSchema, codexOAuthCheckSchema, routingPreviewRequestSchema, routingApplyRequestSchema, routingRollbackRequestSchema, traceListDefaultLimit, traceListExecutionQueryKeys, traceListQueryKeys, traceListQuerySchema} from '../contracts/model-admin.js';
 import { deriveTraceAttempts, traceExecution } from '../telemetry/trace-attempts.js';
 import { parseExecutionRef, formatExecutionRef } from '@hivemagnus/hive-common/execution';
-import { maintenanceActive } from '../release/runtime.js';
-import { metadata } from '../release/runtime.js';
 import { packageRoot as releasePackageRoot } from '../config/paths.js';
-import { compatibilityWarnings, coordinatorRequest, durableUpgradeStatus, home as upgradeHome, ownRelease, projectFile, updateStatus } from '../release/runtime.js';
+import { compatibilityWarnings, coordinatorRequest, durableUpgradeStatus, home as upgradeHome, maintenanceActive, metadata, ownRelease, projectFile, updateStatus } from '../release/runtime.js';
 import { UpgradeApplyRequest, UpgradePlanRequest } from '../contracts/upgrades.js';
 import { HTTPException } from 'hono/http-exception';
 import {importConfiguration} from './config-transfer.js';
@@ -17,12 +15,12 @@ import { ProviderKind, Prisma, type AdminUser, type ClientApiKey } from '../gene
 import { Hono, type Context, type Next } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { clientAddress } from '../security/client-address.js';
-import { ZodError } from 'zod';
+import { z, ZodError } from 'zod';
 import { existsSync } from 'node:fs';
 import { request as httpRequest, type IncomingMessage } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { randomUUID } from 'node:crypto';
-import { z } from 'zod';
+import { shouldFailoverStatus } from '../api/provider-guards.js';
 import {
   metricsRegistry,
   securityExporterAuthCounter,
@@ -67,7 +65,6 @@ import {
   type HiveAppKey,
   type HiveAppStatus,
   type HiveStatusResponse,
-  type ServiceHealthPayload,
 } from '../status/service-health.js';
 import { safeJsonParse } from '../utils/json.js';
 import { resolveRoute } from '../routing/service.js';
@@ -114,10 +111,6 @@ function clampText(value: string, max: number): string {
   return `${value.slice(0, max)}…`;
 }
 
-function shouldFailoverStatus(status: number): boolean {
-  return status >= 500 || status === 408 || status === 429;
-}
-
 function resolveResponsePreview(payload: string): string {
   try {
     const parsed = JSON.parse(payload) as {
@@ -153,13 +146,14 @@ function mapProviderRuntimeById(providers: ProviderRuntime[]): Map<string, Provi
   return map;
 }
 
-async function buildRouteTestRequest(modelAlias: string, prompt: string): Promise<{ route: RouteRequest; requestBodyText: string }> {
-  const requestBodyText = JSON.stringify({
+function buildRouteTestRequest(modelAlias: string, prompt: string): { route: RouteRequest; requestBodyText: string } {
+  const requestBodyJson = {
     model: modelAlias,
     messages: [{ role: 'user', content: prompt }],
     temperature: 0.3,
     max_tokens: 300,
-  });
+  };
+  const requestBodyText = JSON.stringify(requestBodyJson);
 
   return {
     route: {
@@ -180,20 +174,11 @@ async function buildRouteTestRequest(modelAlias: string, prompt: string): Promis
         'content-type': 'application/json',
       },
       requestBodyText,
-      requestBodyJson: {
-        model: modelAlias,
-        messages: [{ role: 'user', content: prompt }],
-        temperature: 0.3,
-        max_tokens: 300,
-      },
+      requestBodyJson,
       bodyBuffer: new TextEncoder().encode(requestBodyText),
     },
     requestBodyText,
   };
-}
-
-function responseToResult(responseText: string): string {
-  return resolveResponsePreview(responseText);
 }
 
 function summarizeProvider(provider: ProviderRuntime): { id: string; name: string; slug: string; kind: ProviderKind } {
@@ -1381,7 +1366,7 @@ async function runActorLifecycle(context: AdminContext): Promise<Response> {
       : skipped ? 'The Oathweave identity was not changed (EMBERPATH_IAM_BRIDGE=off): deactivate it in Oathweave on the Ops server (HiveXUI).' : null }, ok ? 200 : 207);
 }
 
-async function listHiveIncidents(requestId: string): Promise<Response> {
+async function listHiveIncidents(): Promise<Response> {
   const [traces, routerAudit] = await Promise.all([
     prisma.trace.findMany({
       orderBy: { createdAt: 'desc' },
@@ -1661,7 +1646,7 @@ export function createAdminApp(dependencies: AdminAppDependencies = {}): Hono<{ 
   });
   app.post('/api/hive/actors/:id/disable', requireAdminAuth, disableActor);
   app.post('/api/hive/actors/:id/rotate', requireAdminAuth, iamBridgeRefusal);
-  app.get('/api/hive/incidents', requireAdminAuth, async (context) => listHiveIncidents(context.get('requestId')));
+  app.get('/api/hive/incidents', requireAdminAuth, async () => listHiveIncidents());
   app.get('/api/memory/dashboard-data', requireAdminAuth, async (context) => buildMemoryConsoleData(context.get('requestId')));
   app.get('/api/memory/search', requireAdminAuth, async (context) => {
     const query = context.req.query('query')?.trim();
@@ -1762,7 +1747,7 @@ export function createAdminApp(dependencies: AdminAppDependencies = {}): Hono<{ 
     const providerMap = mapProviderRuntimeById(providers);
     const startedAt = Date.now();
 
-    const { route, requestBodyText } = await buildRouteTestRequest(body.modelAlias, body.prompt);
+    const { route, requestBodyText } = buildRouteTestRequest(body.modelAlias, body.prompt);
     const decision = await resolveRoute(route, providers);
     const upstreamRoute = withResolvedRouteModel(route, decision.targetModel);
 
@@ -1890,7 +1875,7 @@ export function createAdminApp(dependencies: AdminAppDependencies = {}): Hono<{ 
               model: decision.targetModel,
             }
           : null,
-        responsePreview: clampText(responseToResult(responseText), body.maxResponseChars),
+        responsePreview: clampText(resolveResponsePreview(responseText), body.maxResponseChars),
       },
     });
   });

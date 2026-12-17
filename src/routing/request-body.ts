@@ -1,12 +1,9 @@
 import type { RouteRequest } from '../providers/types.js';
-
-function isJsonObject(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
+import { isRecord } from '../utils/values.js';
 
 export function withResolvedRouteModel(route: RouteRequest, targetModel: string | undefined): RouteRequest {
   if (targetModel === '') {
-    if (!isJsonObject(route.requestBodyJson)) {
+    if (!isRecord(route.requestBodyJson)) {
       return {
         ...route,
         model: undefined,
@@ -33,7 +30,7 @@ export function withResolvedRouteModel(route: RouteRequest, targetModel: string 
     return route;
   }
 
-  if (!isJsonObject(route.requestBodyJson)) {
+  if (!isRecord(route.requestBodyJson)) {
     return {
       ...route,
       model,

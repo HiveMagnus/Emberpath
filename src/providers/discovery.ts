@@ -1,12 +1,11 @@
 import { prisma } from '../storage/client.js';
 import { getProviderAdapter, loadProviderRuntimeById } from './index.js';
-import { safeJsonParse } from '../utils/json.js';
 import {
   buildModelCapabilityJson,
   reconcileDiscoveredModels,
   type ExistingModelRow,
 } from './model-parsers.js';
-import type { DiscoveredModel, ProviderCapability } from './types.js';
+import type { DiscoveredModel } from './types.js';
 
 export interface DiscoveryResult {
   supported: boolean;
@@ -79,12 +78,4 @@ export async function discoverAndReconcileProviderModels(providerId: string): Pr
     unchanged: plan.unchanged,
     stale: plan.stale,
   };
-}
-
-/** Merge a stored capability JSON string with defaults (used for reporting). */
-export function readModelCapabilities(capabilityJson: string | null): Partial<ProviderCapability> {
-  if (!capabilityJson) {
-    return {};
-  }
-  return safeJsonParse<Partial<ProviderCapability>>(capabilityJson, {});
 }

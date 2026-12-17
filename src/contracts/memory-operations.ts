@@ -9,7 +9,3 @@ export const MemoryWriteSchema = z.object({
   metadata: z.record(z.string(), z.unknown()).optional(),
 }).passthrough();
 export type MemoryWrite = z.infer<typeof MemoryWriteSchema>;
-export const OperationEvidenceSchema = z.object({
-  service: z.string(), action: z.string(), status: z.number().int(), ok: z.boolean(),
-  resourceId: z.string().optional(), errorCode: z.string().optional(),
-}).strict();

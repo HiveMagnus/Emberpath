@@ -66,6 +66,30 @@ describe('relay without usage-only events', () => {
   it('passes on a trailing event that has no blank line after it', async () => {
     expect(await relay([content, 'data: [DONE]'])).toBe(`${content}data: [DONE]`);
   });
+
+  it('hands on kept events byte for byte, wherever the chunks split', async () => {
+    const invalidUtf8 = Uint8Array.of(0x64, 0x61, 0x74, 0x61, 0x3a, 0x20, 0xc3, 0x28, 0xff, 0x0a, 0x0a);
+    const escapedKey = 'data: {"choices":[],"\\u0075sage":{"total_tokens":3}}\n\n';
+    const large = `data: {"choices":[],"usage":{"total_tokens":3},"pad":"${'x'.repeat(70_000)}"}\n\n`;
+    const encoder = new TextEncoder();
+    const parts = [encoder.encode(content), encoder.encode(usage), invalidUtf8, encoder.encode(escapedKey), encoder.encode(large), encoder.encode(done)];
+    const whole = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
+    let offset = 0;
+    for (const part of parts) { whole.set(part, offset); offset += part.length; }
+    const kept = [parts[0], parts[2], parts[3], parts[4], parts[5]].map((part) => [...part!]);
+    for (const cuts of [[whole.length], [7, 80, 81, 200, 70_100, whole.length], [content.length + 3, whole.length]]) {
+      let from = 0;
+      const chunks = cuts.map((cut) => { const chunk = whole.slice(from, cut); from = cut; return chunk; });
+      const source = new ReadableStream<Uint8Array>({ start(controller) { for (const chunk of chunks) controller.enqueue(chunk); controller.close(); } });
+      const received: number[][] = [];
+      const reader = withoutUsageOnlyEvents(source).getReader();
+      for (let next = await reader.read(); !next.done; next = await reader.read()) received.push([...next.value]);
+      expect(received.flat()).toEqual(kept.flat());
+      // An event over the inspection limit is handed on in pieces as it arrives; every other
+      // event is one chunk.
+      if (cuts.length === 1) expect(received).toEqual(kept);
+    }
+  });
 });
 
 describe('Ollama native usage', () => {

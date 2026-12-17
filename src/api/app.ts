@@ -1,9 +1,8 @@
 import { SERVICE_CAPABILITIES } from '../status/capabilities.js';
-import { maintenanceActive } from '../release/runtime.js';
-import { metadata } from '../release/runtime.js';
+import { maintenanceActive, metadata } from '../release/runtime.js';
 import { packageRoot as releasePackageRoot } from '../config/paths.js';
 import { sqliteWrite } from '../storage/sqlite-write.js';
-import { observeStream } from "./observed-stream.js";
+import { observeStream } from './observed-stream.js';
 import { withClientStreamLimits, type StreamCutReason } from './client-stream-limits.js';
 import { needsStreamUsageRequest, ollamaNativeUsage, withoutUsageOnlyEvents, withStreamUsageRequest } from './stream-usage.js';
 import { TraceOutcome } from '../generated/prisma/client.js';
@@ -25,7 +24,8 @@ import { listProviderRuntimes, getProviderAdapter } from '../providers/index.js'
 import type { EndpointKind, ProviderExecution, ProviderRuntime, RouteDecision, RouteRequest } from '../providers/types.js';
 import { resolveRoute } from '../routing/service.js';
 import { withResolvedRouteModel } from '../routing/request-body.js';
-import { addTraceEvent, finalizeTrace, startTrace, type UsageSnapshot } from '../telemetry/tracing.js';
+import { addTraceEvent, finalizeTrace, startTrace } from '../telemetry/tracing.js';
+import { estimateUsage } from './usage-estimate.js';
 import { failoverCounter, requestCounter, requestDuration, streamFirstByteDuration, streamFailureCounter } from '../telemetry/metrics.js';
 import { classifyStreamOutcome, looksLikeStreamError, peekStreamStart } from './stream-failover.js';
 import { enforceClientKeyQuota, readClientKeyQuota, quotaLedger } from '../security/quota.js';
@@ -250,7 +250,6 @@ async function buildRouteRequest(
   endpointKind: EndpointKind,
   options: { routingTrait?: string; upstreamPath?: string } = {},
 ): Promise<RouteRequest> {
-  const rawRequest = context.req.raw.clone();
   const method = context.req.method;
   // The path of the route that matched, not the request's spelling of it: an encoded
   // character (`/api/tag%73`) reaches the same handler, and route rules, output limits and
@@ -265,7 +264,8 @@ async function buildRouteRequest(
   let requestBodyJson: unknown;
 
   if (!['GET', 'HEAD'].includes(method)) {
-    const arrayBuffer = await rawRequest.arrayBuffer();
+    // Nothing else reads the inbound body, so it is read once rather than teed by a clone.
+    const arrayBuffer = await context.req.raw.arrayBuffer();
     if (arrayBuffer.byteLength > 0) {
       bodyBuffer = await decodeInferenceBody(new Uint8Array(arrayBuffer), context.req.header('content-encoding'), loadEnv().MAX_REQUEST_BODY_BYTES);
     }
@@ -326,34 +326,8 @@ async function buildRouteRequest(
     requestBodyText,
     requestBodyJson,
     bodyBuffer,
-    // The inbound request's own signal: a clone's signal only follows it while the clone is
-    // still referenced, so a client disconnect could be missed once the clone was collected.
+    // The inbound request's own signal: it follows the client connection for the whole request.
     signal: context.req.raw.signal,
-  };
-}
-
-/**
- * A rough usage estimate (about four characters per token) for an answer whose provider
- * reported none. For a relayed event stream pass `generatedBytes`, the size of the generated
- * text inside its events, so the event framing is not counted as output.
- */
-function estimateUsage(route: RouteRequest, responseBody?: string, reasoningBody?: string, generatedBytes?: number): UsageSnapshot {
-  const inputText = route.requestBodyText ?? '';
-  const outputText = responseBody ?? '';
-  const reasoningText = reasoningBody ?? '';
-
-  const countWords = (value: string): number => value.trim() ? value.trim().split(/\s+/).length : 0;
-  const roughTokens = (value: string): number => Math.ceil(value.length / 4);
-  const outputTokens = generatedBytes === undefined ? roughTokens(outputText) : Math.ceil(generatedBytes / 4);
-
-  return {
-    inputWords: countWords(inputText),
-    outputWords: countWords(outputText),
-    totalWords: countWords(inputText) + countWords(outputText),
-    inputTokens: roughTokens(inputText),
-    outputTokens,
-    totalTokens: roughTokens(inputText) + outputTokens,
-    reasoningTokens: roughTokens(reasoningText),
   };
 }
 
@@ -715,6 +689,16 @@ function traceResponseHeaders(upstream: Headers, sent: Headers): Record<string, 
   return redactHeaders({ ...toHeaderObject(upstream), ...toHeaderObject(sent) });
 }
 
+/** Count an inference-plane answer under the route it was asked on. */
+function countRequest(route: Pick<RouteRequest, 'routeKey' | 'method'>, status: number | string, provider: string, outcome: string): void {
+  requestCounter.inc({ plane: 'api', route: route.routeKey, method: route.method, status: `${status}`, provider, outcome });
+}
+
+/** Record how long an answer took, from `startedAt` until now. */
+function observeRequestDuration(route: Pick<RouteRequest, 'routeKey' | 'method'>, provider: string, startedAt: number): void {
+  requestDuration.observe({ plane: 'api', route: route.routeKey, method: route.method, provider }, Date.now() - startedAt);
+}
+
 const MINUTE_LIMITS = new Set(['requestsPerMinute', 'tokensPerMinute']);
 
 /**
@@ -730,14 +714,7 @@ async function reserveClientQuota(
   const quota = await enforceClientKeyQuota(clientKey, tokenReservation);
   if (quota.unavailable) return context.json({ error: 'Quota accounting unavailable' }, 503, { 'retry-after': '5' });
   if (!quota.allowed) {
-    requestCounter.inc({
-      plane: 'api',
-      route: route.routeKey,
-      method: route.method,
-      status: '429',
-      provider: 'quota',
-      outcome: 'quota_exceeded',
-    });
+    countRequest(route, 429, 'quota', 'quota_exceeded');
     return context.json(
       {
         error: 'Quota exceeded',
@@ -838,14 +815,7 @@ async function executeRoute(
       outcome: TraceOutcome.DENIED,
       responseMeta: { denialReason: decision.denialReason },
     });
-    requestCounter.inc({
-      plane: 'api',
-      route: route.routeKey,
-      method: route.method,
-      status: '403',
-      provider: 'denied',
-      outcome: 'denied',
-    });
+    countRequest(route, 403, 'denied', 'denied');
     // The full decision (candidates, rules, observations) stays in the trace, not with the client.
     return context.json({ error: decision.denialReason }, 403);
   }
@@ -881,14 +851,7 @@ async function executeRoute(
       noProviderAnswer: true,
       responseMeta: executionResult.failureError ? { error: executionResult.failureError } : {},
     });
-    requestCounter.inc({
-      plane: 'api',
-      route: route.routeKey,
-      method: route.method,
-      status: `${status}`,
-      provider: 'none',
-      outcome: 'failed',
-    });
+    countRequest(route, status, 'none', 'failed');
     return new Response(
       JSON.stringify({ error: executionResult.failureError ?? 'All candidate providers failed' }),
       {
@@ -930,7 +893,7 @@ async function executeRoute(
         outcome: streamFailed ? TraceOutcome.STREAM_FAILED : TraceOutcome.SUCCEEDED,
         providerId: provider.id,
         providerKind: provider.kind,
-        providerModel: execution.providerModel ?? decision.targetModel ?? route.model,
+        providerModel: answeredModel,
         responseHeaders: traceResponseHeaders(execution.response.headers, responseHeaders),
         usage,
         estimatedUsage: execution.usage === undefined && tracePayload.usage === undefined,
@@ -940,20 +903,8 @@ async function executeRoute(
         reasoningBody: execution.reasoningText ?? tracePayload.reasoningText,
         responseMeta: { contentType },
       });
-      requestDuration.observe({
-        plane: 'api',
-        route: route.routeKey,
-        method: route.method,
-        provider: provider.slug,
-      }, Date.now() - startedAt);
-      requestCounter.inc({
-        plane: 'api',
-        route: route.routeKey,
-        method: route.method,
-        status: `${execution.response.status}`,
-        provider: provider.slug,
-        outcome: streamFailed ? 'stream_failed' : 'succeeded',
-      });
+      observeRequestDuration(route, provider.slug, startedAt);
+      countRequest(route, execution.response.status, provider.slug, streamFailed ? 'stream_failed' : 'succeeded');
     }).catch((error) => {
       log('error', 'Failed to finalize streaming trace', { error: error instanceof Error ? error.message : String(error) });
     });
@@ -979,7 +930,7 @@ async function executeRoute(
         outcome: classification.failed ? TraceOutcome.STREAM_FAILED : TraceOutcome.SUCCEEDED,
         providerId: provider.id,
         providerKind: provider.kind,
-        providerModel: execution.providerModel ?? decision.targetModel ?? route.model,
+        providerModel: answeredModel,
         responseHeaders: traceResponseHeaders(execution.response.headers, responseHeaders),
         usage,
         estimatedUsage: execution.usage === undefined && streamUsage === undefined,
@@ -995,20 +946,8 @@ async function executeRoute(
             }
           : { contentType, truncated, bytesReceived },
       });
-      requestDuration.observe({
-        plane: 'api',
-        route: route.routeKey,
-        method: route.method,
-        provider: provider.slug,
-      }, Date.now() - startedAt);
-      requestCounter.inc({
-        plane: 'api',
-        route: route.routeKey,
-        method: route.method,
-        status: `${execution.response.status}`,
-        provider: provider.slug,
-        outcome: classification.failed ? 'stream_failed' : 'succeeded',
-      });
+      observeRequestDuration(route, provider.slug, startedAt);
+      countRequest(route, execution.response.status, provider.slug, classification.failed ? 'stream_failed' : 'succeeded');
     }).catch((error) => {
       log('error', 'Failed to capture SSE trace', { error: error instanceof Error ? error.message : String(error) });
     });
@@ -1053,7 +992,6 @@ async function executeRoute(
     await recordCognitiveSignals(trace.traceId, measured.envelope);
   }
   if (cachePlan?.store) {
-    const providerModel = execution.providerModel ?? decision.targetModel ?? route.model;
     const stored = storeCachedResponse(cachePlan.key, {
       status: execution.response.status,
       headers: [...responseHeaders.entries()].filter(([name]) => name !== 'x-hive-quota-warning' && name !== RETRY_HEADER),
@@ -1062,7 +1000,7 @@ async function executeRoute(
       estimatedUsage: reportedUsage === undefined,
       providerId: provider.id,
       providerKind: provider.kind,
-      ...(providerModel ? { providerModel } : {}),
+      ...(answeredModel ? { providerModel: answeredModel } : {}),
       sourceTraceId: trace.traceId,
     });
     responseHeaders.set(CACHE_HEADER, stored ? 'miss' : 'bypass');
@@ -1073,7 +1011,7 @@ async function executeRoute(
     outcome: execution.response.ok ? TraceOutcome.SUCCEEDED : TraceOutcome.FAILED,
     providerId: provider.id,
     providerKind: provider.kind,
-    providerModel: execution.providerModel ?? decision.targetModel ?? route.model,
+    providerModel: answeredModel,
     responseHeaders: traceResponseHeaders(execution.response.headers, responseHeaders),
     usage,
     estimatedUsage: reportedUsage === undefined,
@@ -1084,20 +1022,8 @@ async function executeRoute(
     supplementalUsage,
   });
 
-  requestDuration.observe({
-    plane: 'api',
-    route: route.routeKey,
-    method: route.method,
-    provider: provider.slug,
-  }, Date.now() - startedAt);
-  requestCounter.inc({
-    plane: 'api',
-    route: route.routeKey,
-    method: route.method,
-    status: `${execution.response.status}`,
-    provider: provider.slug,
-    outcome: execution.response.ok ? 'succeeded' : 'failed',
-  });
+  observeRequestDuration(route, provider.slug, startedAt);
+  countRequest(route, execution.response.status, provider.slug, execution.response.ok ? 'succeeded' : 'failed');
 
   return new Response(responseText, {
     status: execution.response.status,
@@ -1161,8 +1087,8 @@ async function answerFromCache(route: RouteRequest, traceId: string, cached: Cac
     responseBody: cached.body,
     responseMeta: { contentType: headers.get('content-type') ?? 'application/json', cache: { hit: true, sourceTraceId: cached.sourceTraceId, providerId: cached.providerId, providerKind: cached.providerKind, providerModel: cached.providerModel } },
   });
-  requestDuration.observe({ plane: 'api', route: route.routeKey, method: route.method, provider: 'cache' }, Date.now() - startedAt);
-  requestCounter.inc({ plane: 'api', route: route.routeKey, method: route.method, status: `${cached.status}`, provider: 'cache', outcome: 'cache_hit' });
+  observeRequestDuration(route, 'cache', startedAt);
+  countRequest(route, cached.status, 'cache', 'cache_hit');
   return new Response(cached.body, { status: cached.status, headers });
 }
 
@@ -1266,7 +1192,7 @@ async function executeDecisions(context: Context<{ Variables: AppVariables }>): 
       ...(outcome === TraceOutcome.DENIED ? {} : { estimatedUsage: true, usage: estimateUsage(route, text) }),
       responseMeta: meta,
     });
-    requestCounter.inc({ plane: 'api', route: route.routeKey, method: route.method, status: `${status}`, provider: outcome === TraceOutcome.DENIED ? 'denied' : 'none', outcome: counterOutcome });
+    countRequest(route, status, outcome === TraceOutcome.DENIED ? 'denied' : 'none', counterOutcome);
     return new Response(text, { status, headers: { 'content-type': 'application/json', [RETRY_HEADER]: retrySignalFor({ status, upstreamAttempts }) } });
   };
 
@@ -1322,8 +1248,8 @@ async function executeDecisions(context: Context<{ Variables: AppVariables }>): 
     responseBody: responseText,
     responseMeta: { contentType, decisionsApi: { backend: entry.backend, answerTypes, ...(resolvedModel ? { resolvedModel } : {}) } },
   });
-  requestDuration.observe({ plane: 'api', route: route.routeKey, method: route.method, provider: provider.slug }, Date.now() - startedAt);
-  requestCounter.inc({ plane: 'api', route: route.routeKey, method: route.method, status: `${status}`, provider: provider.slug, outcome: execution.response.ok ? 'succeeded' : 'failed' });
+  observeRequestDuration(route, provider.slug, startedAt);
+  countRequest(route, status, provider.slug, execution.response.ok ? 'succeeded' : 'failed');
   return new Response(responseText, { status, headers: responseHeaders });
 }
 
@@ -1393,7 +1319,10 @@ async function listAggregatedModels(access: ClientKeyAccess = {}): Promise<Respo
 export function createApiApp(): Hono<{ Variables: AppVariables }> {
   const env = loadEnv();
   const app = new Hono<{ Variables: AppVariables }>();
-  app.use('*', async (c,next)=>{if(maintenanceActive(new URL(c.req.url).pathname))return c.json({error:'Hive is undergoing maintenance'},503);await next();});
+  app.use('*', async (context, next) => {
+    if (maintenanceActive(new URL(context.req.url).pathname)) return context.json({ error: 'Hive is undergoing maintenance' }, 503);
+    await next();
+  });
 
   app.use('*', requestIdMiddleware({ trustInbound: false }));
   // Every inference-plane answer says whether the gateway already retried it (D8 cross-layer

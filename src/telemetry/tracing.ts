@@ -1,5 +1,5 @@
 import { sqliteWrite } from '../storage/sqlite-write.js';
-import { quotaLedger } from "../security/quota.js";
+import { quotaLedger } from '../security/quota.js';
 import { TraceOutcome, type Prisma } from '../generated/prisma/client.js';
 import { prisma } from '../storage/client.js';
 import { prettyJson, safeJsonParse } from '../utils/json.js';
@@ -200,8 +200,8 @@ export async function addTraceEvent(
 }
 
 export async function finalizeTrace(input: FinalizeTraceInput): Promise<void> {
-  const tracePolicy = await prisma.trace.findUniqueOrThrow({ where: { id: input.traceId }, select: { requestMetaJson: true } });
-  const captureBodies = safeJsonParse<{ captureBodies?: boolean }>(tracePolicy.requestMetaJson, {}).captureBodies !== false;
+  const trace = await prisma.trace.findUniqueOrThrow({ where: { id: input.traceId }, select: { requestMetaJson: true, startedAt: true } });
+  const captureBodies = safeJsonParse<{ captureBodies?: boolean }>(trace.requestMetaJson, {}).captureBodies !== false;
   const provider = input.providerId ? await prisma.provider.findUnique({ where: { id: input.providerId }, select: { capabilityJson: true } }) : null;
   const prices = safeJsonParse<{ inputCostPerMillionTokens?: number; outputCostPerMillionTokens?: number }>(provider?.capabilityJson, {});
   const amount = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
@@ -248,11 +248,6 @@ export async function finalizeTrace(input: FinalizeTraceInput): Promise<void> {
   if (input.statusCode !== undefined) {
     updateData.statusCode = input.statusCode;
   }
-
-  const trace = await prisma.trace.findUniqueOrThrow({
-    where: { id: input.traceId },
-    select: { startedAt: true },
-  });
 
   updateData.durationMs = Math.max(0, Date.now() - trace.startedAt.getTime());
 
