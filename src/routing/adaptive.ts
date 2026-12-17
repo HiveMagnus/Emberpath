@@ -1,5 +1,6 @@
 import { prisma } from '../storage/client.js';
 import { safeJsonParse } from '../utils/json.js';
+import { clamp } from '../utils/values.js';
 
 /**
  * Adaptive routing lets the router learn from its own telemetry. It computes a
@@ -44,10 +45,6 @@ export interface ProviderStats {
   successRate: number;
   avgLatencyMs: number;
   avgTotalTokens: number;
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, value));
 }
 
 /** Aggregate raw trace samples into per-provider rolling statistics. */

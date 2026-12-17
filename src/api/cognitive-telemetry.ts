@@ -17,6 +17,7 @@ import {
   type Unsupported,
 } from '../telemetry/cognitive-signals.js';
 import { runStabilitySamples } from './stability-samples.js';
+import { isRecord } from '../utils/values.js';
 
 /**
  * What happened to the log probability request on the provider that answered:
@@ -54,10 +55,6 @@ export function unavailableEnvelope(plan: TelemetryPlan, traceId: string, source
       ...(plan.reasoningBudget ? { reasoningBudget: unavailable('observed', source, why) } : {}),
     },
   };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
 /**

@@ -1,8 +1,5 @@
 import type { RouteRequest } from '../providers/types.js';
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
+import { isRecord } from '../utils/values.js';
 
 /**
  * Whether the gateway should ask the provider to report a stream's token usage itself: a
