@@ -67,7 +67,6 @@ import {
   type HiveAppKey,
   type HiveAppStatus,
   type HiveStatusResponse,
-  type ServiceHealthPayload,
 } from '../status/service-health.js';
 import { safeJsonParse } from '../utils/json.js';
 import { resolveRoute } from '../routing/service.js';
@@ -1381,7 +1380,7 @@ async function runActorLifecycle(context: AdminContext): Promise<Response> {
       : skipped ? 'The Oathweave identity was not changed (EMBERPATH_IAM_BRIDGE=off): deactivate it in Oathweave on the Ops server (HiveXUI).' : null }, ok ? 200 : 207);
 }
 
-async function listHiveIncidents(requestId: string): Promise<Response> {
+async function listHiveIncidents(): Promise<Response> {
   const [traces, routerAudit] = await Promise.all([
     prisma.trace.findMany({
       orderBy: { createdAt: 'desc' },
@@ -1661,7 +1660,7 @@ export function createAdminApp(dependencies: AdminAppDependencies = {}): Hono<{ 
   });
   app.post('/api/hive/actors/:id/disable', requireAdminAuth, disableActor);
   app.post('/api/hive/actors/:id/rotate', requireAdminAuth, iamBridgeRefusal);
-  app.get('/api/hive/incidents', requireAdminAuth, async (context) => listHiveIncidents(context.get('requestId')));
+  app.get('/api/hive/incidents', requireAdminAuth, async () => listHiveIncidents());
   app.get('/api/memory/dashboard-data', requireAdminAuth, async (context) => buildMemoryConsoleData(context.get('requestId')));
   app.get('/api/memory/search', requireAdminAuth, async (context) => {
     const query = context.req.query('query')?.trim();

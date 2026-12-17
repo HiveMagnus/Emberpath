@@ -27,7 +27,6 @@ export function recentAuthenticationWindowMs(env: { EMBERPATH_RECENT_AUTH_SECOND
 }
 /** The suite's HiveXUI browser client for Emberpath: the default step-up audience. */
 export const DEFAULT_STEP_UP_AUDIENCES = ['hivexui-emberpath'] as const;
-export const DEFAULT_STEP_UP_MAX_AGE_SECONDS = 300;
 const STEP_UP_MEMORY_MAX = 10_000;
 
 export interface StepUpSettings {

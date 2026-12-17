@@ -109,7 +109,6 @@ let ledger: QuotaLedger | undefined;
 export function quotaLedger(): QuotaLedger {
   return ledger ??= new QuotaLedger(new Database(resolveSqlitePath(loadEnv().DATABASE_URL)));
 }
-export function clearQuotaUsageCache(): void { /* Ledger reads are current and uncached. */ }
 export async function computeClientKeyUsage(clientApiKeyId: string, now = new Date()): Promise<QuotaUsage> {
   return { ...quotaLedger().usage(clientApiKeyId, now), ...quotaLedger().costUsage(clientApiKeyId, now) };
 }

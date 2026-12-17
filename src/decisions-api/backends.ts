@@ -4,8 +4,6 @@ import type { ProviderRuntime } from '../providers/types.js';
 import type { DecisionsRequest } from './schema.js';
 import { translateRequestToJev, type JevTranslation } from './jev-translate.js';
 
-/** Public alias for the Decisions API (not the shadow decision model). */
-export const DECISIONS_API_ALIAS = 'decision';
 export const OPENAI_DECISIONS_MODEL = 'gpt-6-luna';
 export const TYPESAFE_JEV_MODEL = 'jev-latest';
 export const OPENROUTER_JEV_MODEL = '~typesafe/jev-latest';
