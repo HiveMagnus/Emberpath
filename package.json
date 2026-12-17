@@ -85,7 +85,7 @@
     "check:doc-versions": "node scripts/check-doc-versions.mjs"
   },
   "dependencies": {
-    "@hivemagnus/hive-common": "^0.12.2",
+    "@hivemagnus/hive-common": "^0.14.0",
     "@hono/node-server": "2.1.13",
     "@photostructure/sqlite": "3.3.1",
     "@prisma/client": "^7.8.0",
