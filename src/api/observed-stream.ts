@@ -29,6 +29,48 @@ function generatedBytesIn(packet: Record<string, unknown>): number {
   return bytes;
 }
 
+/** Stream lines longer than this (in UTF-16 code units) are not read for usage. */
+const MAX_LINE_LENGTH = 65_536;
+
+/** Code units of the last character of non-empty decoded text: 2 for a surrogate pair. */
+function lastCharacterLength(text: string): number {
+  const last = text.charCodeAt(text.length - 1);
+  return last >= 0xdc00 && last <= 0xdfff && text.length > 1 && (text.charCodeAt(text.length - 2) & 0xfc00) === 0xd800 ? 2 : 1;
+}
+
+/**
+ * Split a UTF-8 byte stream into lines at `\n` (a `\r` before it stays on the line) and pass
+ * each complete line to `onLine`. A line is given up, and the next one read as usual, once a
+ * character of it starts at or past `MAX_LINE_LENGTH` code units. A line still open when the
+ * stream ends is not passed on.
+ */
+export function streamLineReader(onLine: (line: string) => void): (bytes: Uint8Array) => void {
+  const decoder = new TextDecoder();
+  let line = '';
+  let discardLine = false;
+  /** Add text without a line break to the open line, or give the line up once it is too long. */
+  const extend = (piece: string): void => {
+    if (discardLine || piece.length === 0) return;
+    if (line.length + piece.length - lastCharacterLength(piece) < MAX_LINE_LENGTH) line += piece;
+    else { line = ''; discardLine = true; }
+  };
+  return (bytes) => {
+    const text = decoder.decode(bytes, { stream: true });
+    let start = 0;
+    for (let end = text.indexOf('\n'); end !== -1; end = text.indexOf('\n', start)) {
+      extend(text.slice(start, end));
+      if (!discardLine) onLine(line);
+      line = ''; discardLine = false;
+      start = end + 1;
+    }
+    extend(text.slice(start));
+  };
+}
+
+function validTokenCount(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
 /** A single backpressured reader: trace capture cannot keep abandoned work alive. */
 export function observeStream(source: ReadableStream<Uint8Array>, maxBytes: number): { stream: ReadableStream<Uint8Array>; completed: Promise<StreamCapture> } {
   const reader = source.getReader();
@@ -40,30 +82,21 @@ export function observeStream(source: ReadableStream<Uint8Array>, maxBytes: numb
   let settled = false;
   let usage: UsageSnapshot | undefined;
   let generatedBytes: number | undefined;
-  let line = '';
-  let discardLine = false;
-  const decoder = new TextDecoder();
-  const readUsage = (bytes: Uint8Array) => {
-    for (const char of decoder.decode(bytes, { stream: true })) {
-      if (char !== '\n') { if (line.length < 65536 && !discardLine) line += char; else { line = ''; discardLine = true; } continue; }
-      if (!discardLine && line.startsWith('data:')) {
-        try {
-          const packet = JSON.parse(line.slice(5)) as Record<string, unknown>;
-          if (packet && typeof packet === 'object') generatedBytes = (generatedBytes ?? 0) + generatedBytesIn(packet);
-          const value = packet.usage ?? (packet.response as Record<string, unknown> | undefined)?.usage;
-          if (value && typeof value === 'object') {
-            const raw = value as Record<string, unknown>;
-            const valid = (v: unknown): number | undefined => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined;
-            const inputTokens = valid(raw.prompt_tokens ?? raw.input_tokens);
-            const outputTokens = valid(raw.completion_tokens ?? raw.output_tokens);
-            const totalTokens = valid(raw.total_tokens) ?? (inputTokens !== undefined && outputTokens !== undefined ? inputTokens + outputTokens : undefined);
-            if (totalTokens !== undefined) usage = { inputTokens, outputTokens, totalTokens };
-          }
-        } catch { /* SSE comments, sentinel and non-JSON events carry no usage. */ }
+  const readUsage = streamLineReader((line) => {
+    if (!line.startsWith('data:')) return;
+    try {
+      const packet = JSON.parse(line.slice(5)) as Record<string, unknown>;
+      if (packet && typeof packet === 'object') generatedBytes = (generatedBytes ?? 0) + generatedBytesIn(packet);
+      const value = packet.usage ?? (packet.response as Record<string, unknown> | undefined)?.usage;
+      if (value && typeof value === 'object') {
+        const raw = value as Record<string, unknown>;
+        const inputTokens = validTokenCount(raw.prompt_tokens ?? raw.input_tokens);
+        const outputTokens = validTokenCount(raw.completion_tokens ?? raw.output_tokens);
+        const totalTokens = validTokenCount(raw.total_tokens) ?? (inputTokens !== undefined && outputTokens !== undefined ? inputTokens + outputTokens : undefined);
+        if (totalTokens !== undefined) usage = { inputTokens, outputTokens, totalTokens };
       }
-      line = ''; discardLine = false;
-    }
-  };
+    } catch { /* SSE comments, sentinel and non-JSON events carry no usage. */ }
+  });
   let finish!: (capture: StreamCapture) => void;
   const completed = new Promise<StreamCapture>((resolve) => { finish = resolve; });
   const settle = (errored: boolean) => {
