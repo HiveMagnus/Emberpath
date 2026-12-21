@@ -1,12 +1,10 @@
+# Historical Hive Router 1.x configuration for existing deployments only.
+# For Emberpath 2.x see README.md, "Run the image on its own".
+# Use the exact legacy image from the original installation. The monorepo build
+# context is unavailable here. Keep this project's data separate from Emberpath.
 services:
   hive-router:
-    build:
-      context: ../../docker
-      dockerfile: server.Dockerfile
-      args:
-        HIVE_PACKAGE: "@hivemagnus/hive-router"
-        HIVE_VERSION: "1.2.0"
-    image: ${HIVE_ROUTER_IMAGE:-ghcr.io/cheftaco/hive-router:1.2.0}
+    image: ${HIVE_ROUTER_IMAGE:?set the original Hive Router 1.x image for legacy recovery only}
     ports:
       - "127.0.0.1:${HIVE_ROUTER_API_PORT:-4020}:4020"
       - "127.0.0.1:${HIVE_ROUTER_ADMIN_PORT:-9443}:9443"
@@ -22,7 +20,7 @@ services:
       DATABASE_URL: file:/app/data/router.db
       DATA_DIR: /app/data
       TRACE_DIR: /app/data/traces
-      # Emberpath: redirect the admin listener's old UI paths to HiveXUI (unset: a short page).
+      # Retained for older configuration files. Hive Router 1.x ignores this setting.
       HIVEXUI_URL: ${HIVEXUI_URL:-}
       HIVE_ROUTER_SECRET: ${HIVE_ROUTER_SECRET:?set a random secret of at least 32 characters}
       HIVE_ROUTER_ADMIN_USERS: ${HIVE_ROUTER_ADMIN_USERS:?set the exact PAM users allowed to sign in}
