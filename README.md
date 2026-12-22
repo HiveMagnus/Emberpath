@@ -1044,8 +1044,10 @@ for adoption, compatibility, recovery, update notices and container controls.
 
 The following Emberpath admin routes are deprecated. They still work for existing clients.
 Their responses include a `Link` with `rel="deprecation"` pointing here, including on refused
-requests. There is no scheduled shutdown. A breaking removal requires a major release and a
-transition of at least 30 days after the replacement ships.
+requests. There is no scheduled shutdown. Before retiring an operation, ship and announce its
+replacement, verify that callers have migrated, and test stale clients and rollback.
+Check direct, routed, scheduled and recovery use. Unexplained traffic or missing coverage
+keeps that operation available. Breaking removals require a major release.
 
 | Route | Prometheus operation | Migration |
 | --- | --- | --- |
