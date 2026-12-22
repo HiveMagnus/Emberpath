@@ -1,12 +1,12 @@
-export * from './manifest.js';
-export * from './files.js';
-export * from './backup.js';
-export * from './migration.js';
-export * from './redis.js';
-export * from './project.js';
-export * from './catalog.js';
-export * from './engine.js';
-export * from './updates.js';
-export * from './coordinator.js';
-export * from './compose.js';
-export * from './status.js';
+// Public surface of the product runtime. The legacy launcher runs in its own process.
+export { NATIVE_POLICY, releaseSchema, type Release } from './manifest.js';
+export { metadata, satisfies } from './common.js';
+export { hash, home } from './files.js';
+export { backupSqlite, storeSpec } from './backup.js';
+export {
+  commonEnv, delegate, guardedMigration, maintenanceActive, migrationFlags, migrationReview,
+  schemaCommit, schemaPlan,
+} from './migration.js';
+export { printUpdateNotice, startUpdateChecks, updateStatus, compatibilityWarnings } from './updates.js';
+export { coordinatorRequest, projectFile } from './coordinator.js';
+export { durableUpgradeStatus } from './status.js';

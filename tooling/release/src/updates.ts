@@ -1,17 +1,13 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { catalog } from './catalog.js';
+import { catalog, releaseChanges } from './catalog.js';
 import {
-  autoEligible,
   compareVersions,
   parseVersion,
   satisfies,
   type Release,
 } from './manifest.js';
-import { atomic, home, json, writeJson, withLock } from './files.js';
-import { installedPackage, activeDirectory, readProject, serviceEnv } from './project.js';
-import { upgrade, releaseChanges, type Manager } from './engine.js';
-
+import { home, json, writeJson, withLock } from './files.js';
 export interface UpdateStatus {
   enabled: boolean;
   checkedAt?: string;
@@ -43,14 +39,14 @@ export async function updateStatus(
   if (!persist && existsSync(join(root, 'config/project.json'))) {
     try {
       const cached = json<UpdateStatus>(join(root, 'run/update-check.json'));
+      if (cached.installed !== current) return { enabled, installed: current, stale: true };
       return {
         ...cached,
         installed: current,
         enabled: true,
         stale:
           !cached.checkedAt ||
-          Date.now() - Date.parse(cached.checkedAt) >= 86_400_000 ||
-          cached.installed !== current,
+          Date.now() - Date.parse(cached.checkedAt) >= 86_400_000,
       };
     } catch {
       return {
@@ -100,7 +96,7 @@ async function lookupStatus(
     }
   }
   try {
-    const releases = (await catalog()).releases
+    const releases = (await catalog())
       .filter(
         (r) =>
           parseVersion(r.version)[0] === parseVersion(current)[0] &&
@@ -127,7 +123,7 @@ async function lookupStatus(
     return status;
   } catch {
     const status = {
-      ...cached,
+      ...(cached?.installed === current ? cached : {}),
       enabled,
       installed: current,
       checkedAt: new Date().toISOString(),
@@ -148,72 +144,11 @@ export function compatibilityWarnings(
     try {
       return satisfies(actual, range)
         ? []
-        : [`${service} ${actual} is outside ${range}; fix: hive upgrade --to ${release.version}`];
+        : [`${service} ${actual} is outside ${range}; check the installed product compatibility and upgrade guide`];
     } catch {
       return [`${service}: unrecognized version ${actual}`];
     }
   });
-}
-/** Daily windows in an explicitly selected IANA timezone; repeated DST minutes run once per date. */
-export function maintenanceDate(
-  now: Date,
-  window: string | undefined,
-  timezone: string | undefined,
-): string | null {
-  if (!window || !timezone) return null;
-  const match = /^(\d{2}):(\d{2})-(\d{2}):(\d{2})$/.exec(window);
-  if (!match) throw new Error('HIVE_AUTO_UPGRADE_WINDOW must be HH:MM-HH:MM');
-  const [sh, sm, eh, em] = match.slice(1).map(Number) as [number, number, number, number];
-  if (sh > 23 || eh > 23 || sm > 59 || em > 59 || sh * 60 + sm >= eh * 60 + em)
-    throw new Error('Maintenance window must start before it ends on the same local date');
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat('en-CA', {
-      timeZone: timezone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-    })
-      .formatToParts(now)
-      .map((p) => [p.type, p.value]),
-  );
-  const minute = Number(parts.hour) * 60 + Number(parts.minute);
-  // Reserve the full bounded 15 minute execution budget before the window ends.
-  return minute >= sh * 60 + sm && minute + 15 <= eh * 60 + em
-    ? `${parts.year}-${parts.month}-${parts.day}`
-    : null;
-}
-export async function scheduledUpgrade(
-  root: string,
-  now = new Date(),
-  adapter?: Manager,
-): Promise<void> {
-  if (process.env.HIVE_AUTO_UPGRADE !== 'true') return;
-  const date = maintenanceDate(
-    now,
-    process.env.HIVE_AUTO_UPGRADE_WINDOW,
-    process.env.HIVE_AUTO_UPGRADE_TIMEZONE,
-  );
-  if (!date) return;
-  const policy = process.env.HIVE_AUTO_UPGRADE_POLICY || 'patch';
-  if (policy !== 'patch' && policy !== 'minor')
-    throw new Error('HIVE_AUTO_UPGRADE_POLICY must be patch or minor');
-  const stamp = join(root, 'run/last-unattended-date');
-  if (existsSync(stamp) && readFileSync(stamp, 'utf8') === date) return;
-  const current = installedPackage(activeDirectory(root), '@hivemagnus/hive').version;
-  const target = (await catalog()).releases
-    .filter(
-      (r) =>
-        autoEligible(current, r, policy) &&
-        Object.values(r.dataCompatibility).every((range) => satisfies(current, range)),
-    )
-    .sort((a, b) => compareVersions(b.version, a.version))[0];
-  if (!target) return;
-  // No retry storm on failure or a repeated DST hour; the failure receipt remains visible.
-  atomic(stamp, date);
-  await upgrade(root, { to: target.version, automatic: true }, adapter);
 }
 export function startUpdateChecks(
   current: string,

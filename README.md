@@ -267,10 +267,10 @@ On first start the app creates its SQLite schema. You do not need to run
 is generated from `prisma/schema.prisma`. Run `npm run db:generate-bootstrap`
 after you edit the schema; `npm test` fails if the generated file is stale.
 
-The IAM request types in `src/contracts/ui-api.generated.ts` are generated from the
-Oathweave OpenAPI snapshot in `contracts/oathweave.openapi.json`. Run
-`npm run contracts:generate` after you update that snapshot; `npm run typecheck` fails if
-the generated file is stale.
+Use Oathweave’s own API and browser contracts for identity requests. The
+[retired IAM bridge](docs/OATHWEAVE.md#turning-the-oathweave-bridge-off)
+still returns explicit refusals. Existing operators can inspect actors, disable
+their local credentials and acknowledge earlier receipts.
 
 ## Requirements (source checkout)
 
@@ -1025,7 +1025,7 @@ The evaluation reads credentials from the repository-root `.env` (override with
 | `docs` | [Oathweave sign-in](docs/OATHWEAVE.md), [routing contract](docs/ROUTING_CONTRACT.md), [TypeSafe notes](docs/TYPESAFE_DIRECT_API.md), `openapi.json` |
 | `scripts` | Deploy, smoke, evaluation, code-generation and privacy scripts |
 | `tests` | Vitest suites, Playwright HiveXUI page/redirect checks (`tests/e2e`) and fixtures |
-| `tooling/release` | Vendored release and migration runtime |
+| `tooling/release` | Product migration helpers and legacy launcher client |
 
 ## Managed upgrades
 

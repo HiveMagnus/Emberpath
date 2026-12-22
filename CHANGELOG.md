@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Changed
+
+- The server bundles only product migration helpers and the legacy upgrade client. Existing
+  managed installations still delegate upgrade and rollback to their pinned launcher. The local
+  helpers share HiveCommon's lock, backup gate and storage marker behavior.
+
+### Removed
+
+- Removed the unused IAM proxy request generator and its snapshot. Existing bridge
+  refusals, account containment and recovery routes keep their current behavior.
+
+### Fixed
+
+- Health now reports the installed Emberpath release. The migration history belongs to
+  this product and preserves the released migration IDs, order and checksums. Native
+  update status uses the product version and no longer reports spurious skew from
+  the retired Hive launcher.
+
 ## [2.16.3] - 2026-12-17
 
 ### Fixed

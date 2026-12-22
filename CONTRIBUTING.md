@@ -29,8 +29,6 @@ npm run check:private
 - Add or update tests for behaviour changes.
 - If you change an HTTP route or schema, run `npm run generate:openapi` and commit the updated
   snapshot.
-- If you update `contracts/oathweave.openapi.json`, run `npm run contracts:generate` and commit the
-  result (`npm run contracts:check` verifies it).
 - Never commit `.env` files, keys, certificates, databases, or other credentials, or details of
   private infrastructure (real hostnames, IPs, usernames, home paths). The git hooks in `.githooks/`
   enforce this. See [AGENTS.md](AGENTS.md) for the full rules, which apply to people and AI agents

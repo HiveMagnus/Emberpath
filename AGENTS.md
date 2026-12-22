@@ -15,10 +15,10 @@ Read AGENTS.local.md when present; never copy it into tracked content.
 - `src/providers`, `src/routing`, `src/decisions-api`, `src/security`, `src/storage`,
   `src/telemetry`, `src/contracts` (browser-safe Zod contracts), `src/openapi`.
 - `prisma/schema.prisma`; `src/storage/generated-sqlite-schema.ts` is generated from it.
-- `contracts/oathweave.openapi.json` feeds the generated `src/contracts/ui-api.generated.ts`.
+- Oathweave owns identity requests. The retired IAM bridge preserves its refusal responses.
 - `tests` (Vitest; `tests/e2e` is Playwright), `scripts` (deploy, smoke, eval, codegen,
   privacy), `docs` (Oathweave sign-in, routing contract, TypeSafe notes, cognitive signals,
-  `openapi.json`), `tooling/release` (vendored release and recovery engine).
+  `openapi.json`), `tooling/release` (product migration and recovery helpers).
 
 ## Checks
 
@@ -30,9 +30,8 @@ npm run check:openapi && npm run check:doc-versions && npm run scan:secrets && n
 ```
 
 Regenerate and commit outputs when you change their sources:
-`npm run db:generate-bootstrap` after `prisma/schema.prisma` (`npm test` fails when stale),
-`npm run contracts:generate` after `contracts/oathweave.openapi.json` (`npm run typecheck`
-fails when stale), and `npm run generate:openapi` after a route or schema change.
+`npm run db:generate-bootstrap` after `prisma/schema.prisma` (`npm test` fails when stale)
+and `npm run generate:openapi` after a route or schema change.
 `npm run test:e2e` and the `smoke:*` scripts are optional and need local servers or
 live backends. Hooks live in `.githooks` (`git config core.hooksPath .githooks`); never
 bypass them.
@@ -64,6 +63,6 @@ its digest in a GitHub release. Hive's signed suite manifest pins that digest.
   them in docs. `emberpath` is the same binary.
 - `@hivemagnus/emberpath` is not published on npm; `@hivemagnus/hive-router` is the legacy
   1.x line, which still bundles the retired UI. Emberpath has no UI of its own.
-- The legacy recovery engine in `tooling/release` is build tooling, not an import from a
+- The migration runtime in `tooling/release` is build tooling, not an import from a
   sibling repository. Keep existing compatibility paths until replacement workflow and
   recovery acceptance passes.

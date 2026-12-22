@@ -1,3 +1,4 @@
+import { routerRelease } from './storage-release.js';
 import { dirname, join } from 'node:path';
 import { loadEnv } from './config/env.js';
 import { packageRoot, hiveHome } from './config/paths.js';
@@ -11,7 +12,6 @@ import {
   metadata,
   migrationFlags,
   migrationReview,
-  ownRelease,
   schemaCommit,
   schemaPlan,
   storeSpec,
@@ -23,7 +23,7 @@ export async function routerMigration(args: readonly string[], automatic = false
   const root = hiveHome();
   const database = resolveSqlitePath(env.DATABASE_URL);
   const state = join(dirname(database), '.hive-router-schema.json');
-  const release = ownRelease(packageRoot);
+  const release = routerRelease();
   const checksum = hash(
     JSON.stringify(
       release.migrations.filter((m) => m.component === 'router').map((m) => [m.id, m.checksum]),

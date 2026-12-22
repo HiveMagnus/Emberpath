@@ -3,7 +3,8 @@ import {providerWriteErrorCodes, routingTestRequestSchema, codexOAuthCheckSchema
 import { deriveTraceAttempts, traceExecution } from '../telemetry/trace-attempts.js';
 import { parseExecutionRef, formatExecutionRef } from '@hivemagnus/hive-common/execution';
 import { packageRoot as releasePackageRoot } from '../config/paths.js';
-import { compatibilityWarnings, coordinatorRequest, durableUpgradeStatus, home as upgradeHome, maintenanceActive, metadata, ownRelease, projectFile, updateStatus } from '../release/runtime.js';
+import { routerRelease } from '../storage-release.js';
+import { compatibilityWarnings, coordinatorRequest, durableUpgradeStatus, home as upgradeHome, maintenanceActive, metadata, projectFile, updateStatus } from '../release/runtime.js';
 import { UpgradeApplyRequest, UpgradePlanRequest } from '../contracts/upgrades.js';
 import { HTTPException } from 'hono/http-exception';
 import {importConfiguration} from './config-transfer.js';
@@ -590,8 +591,8 @@ export async function buildHiveStatus(env: ReturnType<typeof loadEnv>, requestId
       requestId,
     );
 
-  const skew = compatibilityWarnings({ memory: typeof memoryStatus.details?.version === 'string' ? memoryStatus.details.version : undefined, router:metadata(releasePackageRoot).version }, ownRelease(releasePackageRoot));
-  for (const message of skew.filter(message => !message.startsWith('skills:'))) routerStatus.checks.push({ name:'version-compatibility',status:'warn',message });
+  const skew = compatibilityWarnings({ memory: typeof memoryStatus.details?.version === 'string' ? memoryStatus.details.version : undefined, router:metadata(releasePackageRoot).version }, routerRelease());
+  for (const message of skew) routerStatus.checks.push({ name:'version-compatibility',status:'warn',message });
   return {
     generatedAt: new Date().toISOString(),
     uiUrl: env.HIVE_UI_PUBLIC_URL,

@@ -2,6 +2,7 @@
 // proxy and the actor lifecycle answer 410 IAM_BRIDGE_DISABLED; reads that used Oathweave data
 // come back without it.
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { packageInfo } from '../../src/config/paths.js';
 import { actorEnrollment, startBridgeHarness, type BridgeHarness } from './iam-bridge-harness.js';
 
 let harness: BridgeHarness;
@@ -21,11 +22,42 @@ async function expectBridgeDisabled(response: Response): Promise<void> {
 }
 
 describe('EMBERPATH_IAM_BRIDGE=off', () => {
+  it('reports the installed release on health and native updates without contacting the coordinator', async () => {
+    const app = await harness.app();
+    const { version } = packageInfo();
+    const health = await app.request('/health');
+    expect(await health.json()).toMatchObject({ version, release: version, protocol: 1 });
+    const headers = { cookie: harness.cookie() };
+    const updates = await app.request('/api/hive/updates', { headers });
+    expect(await updates.json()).toMatchObject({ enabled: false, installed: version, canApply: false });
+    const status = await app.request('/api/hive/status', { headers });
+    const body = await status.json() as { apps: Array<{ key: string; checks: Array<{ name: string; message: string }> }> };
+    const skew = body.apps.find(item => item.key === 'router')!.checks.filter(check => check.name === 'version-compatibility');
+    expect(skew.every(check => check.message.startsWith('memory:'))).toBe(true);
+    expect(harness.oathweaveCalls()).toEqual([]);
+  });
+
   it('answers 410 on the Oathweave admin proxy, for reads and writes, and calls nothing', async () => {
     const app = await harness.app();
     await expectBridgeDisabled(await app.request('/api/iam/users?limit=5', { headers: { cookie: harness.cookie() } }));
     await expectBridgeDisabled(await app.request('/api/iam/users', json(harness.cookie(), { username: 'new-user' })));
     await expectBridgeDisabled(await app.request('/api/iam/service-accounts/sa-1', json(harness.cookie(), { active: false }, 'PATCH')));
+    expect(harness.oathweaveCalls()).toEqual([]);
+  });
+
+  it('acknowledges a retained native actor receipt without calling the retired bridge', async () => {
+    const app = await harness.app();
+    const { prisma } = await import('../../src/storage/client.js');
+    await prisma.actorEnrollment.update({ where: { actorId: 'agent-1' }, data: {
+      encryptedSecrets: 'synthetic-encrypted-receipt', receiptExpiresAt: new Date(Date.now() + 60_000),
+    } });
+    const path = '/api/hive/actors/agent-1/receipt';
+    expect((await app.request(path, { method: 'DELETE' })).status).toBe(401);
+    const read = () => prisma.actorEnrollment.findUnique({ where: { actorId: 'agent-1' },
+      select: { encryptedSecrets: true, receiptExpiresAt: true } });
+    expect((await read())?.encryptedSecrets).toBe('synthetic-encrypted-receipt');
+    expect((await app.request(path, { method: 'DELETE', headers: { cookie: harness.cookie() } })).status).toBe(200);
+    expect(await read()).toEqual({ encryptedSecrets: null, receiptExpiresAt: null });
     expect(harness.oathweaveCalls()).toEqual([]);
   });
 
