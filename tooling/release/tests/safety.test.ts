@@ -10,24 +10,26 @@ import childProcess from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import {
-  autoEligible,
   canonicalJson,
   parseVersion,
   releaseSchema,
   satisfies,
 } from '../src/manifest.js';
 import { guardedMigration, schemaCommit, schemaPlan } from '../src/migration.js';
-import { maintenanceDate, updateStatus } from '../src/updates.js';
-import { releaseChanges } from '../src/engine.js';
+import { updateStatus } from '../src/updates.js';
+import { releaseChanges } from '../src/catalog.js';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { assertQdrantContainment } from '../src/qdrant-containment.js';
 
-const manifest = () =>
-  releaseSchema.parse(
-    JSON.parse(readFileSync(new URL('../../hive/package.json', import.meta.url), 'utf8'))
-      .hiveRelease,
-  );
+const manifest = () => releaseSchema.parse({
+  schema: 1, version: '1.2.2', engineProtocol: 1, engines: { node: '^24.22.3' }, components: {},
+  testedSdks: {}, minUpgradeFrom: {}, newRequiredEnv: [], newOptionalEnv: [], removedEnv: [],
+  wireCompatibility: {}, dataCompatibility: {}, summary: 'Synthetic migration',
+  notesUrl: 'https://example.com/release', migrations: [{
+    component: 'router', id: 'format-1', checksum: '1'.repeat(64), impact: 'fast', readableBy: '^1.0.0',
+  }],
+});
 
 test('backup protects nested configuration env files without an ambiguous path regex', async () => {
   const root = mkdtempSync(join(tmpdir(), 'hive-protected-path-test-'));
@@ -87,7 +89,7 @@ test('command output is drained after exit before JSON or errors are returned', 
 });
 test('copied release-tooling semver conformance fixtures remain stable', () => {
   const fixtures = JSON.parse(
-    readFileSync(new URL('../../../release/semver-fixtures.json', import.meta.url), 'utf8'),
+    readFileSync(new URL('./semver-fixtures.json', import.meta.url), 'utf8'),
   ) as { version: string; range: string; matches?: boolean; invalid?: boolean }[];
   for (const row of fixtures) {
     if (row.invalid) assert.throws(() => satisfies(row.version, row.range));
@@ -149,26 +151,6 @@ test('strict semver and engine guards reject prereleases, unsupported ranges and
   assert(!satisfies('27.0.0', '^24.22.3 || ^26.13.1'));
   for (const v of ['1.2.0-beta', '01.2.0', '1.2', '1.2.0;id']) assert.throws(() => parseVersion(v));
   assert.throws(() => satisfies('1.2.0', '*'));
-});
-test('unattended policy permits only approved stable patch/minor paths', () => {
-  const m = manifest();
-  assert(autoEligible('1.1.9', m, 'minor'));
-  assert(!autoEligible('1.1.9', m, 'patch'));
-  assert(!autoEligible('0.9.0', m, 'minor'));
-  m.migrations[0]!.impact = 'one-way';
-  assert(!autoEligible('1.1.9', m, 'minor'));
-});
-test('maintenance windows require timezone and leave a complete execution budget; DST dates are stable', () => {
-  assert.equal(
-    maintenanceDate(new Date('2026-11-01T07:10:00Z'), '01:00-02:00', 'America/Chicago'),
-    '2026-11-01',
-  );
-  assert.equal(
-    maintenanceDate(new Date('2026-11-01T07:50:00Z'), '01:00-02:00', 'America/Chicago'),
-    null,
-  );
-  assert.equal(maintenanceDate(new Date(), undefined, 'UTC'), null);
-  assert.throws(() => maintenanceDate(new Date(), '23:00-01:00', 'UTC'));
 });
 test('disabled update checks perform no registry request or filesystem write', async () => {
   const previous = process.env.HIVE_UPDATE_CHECK;

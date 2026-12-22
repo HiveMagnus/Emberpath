@@ -7,7 +7,7 @@
     "typecheck": "tsc --noEmit",
     "build": "tsc --emitDeclarationOnly",
     "test": "tsx --test tests/*.test.ts",
-    "pretest": "node ../../scripts/build-release-runtime.mjs packages/hive"
+    "pretest": "node ../../scripts/build-release-runtime.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

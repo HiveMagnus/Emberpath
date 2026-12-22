@@ -18,7 +18,7 @@ Read AGENTS.local.md when present; never copy it into tracked content.
 - Oathweave owns identity requests. The retired IAM bridge preserves its refusal responses.
 - `tests` (Vitest; `tests/e2e` is Playwright), `scripts` (deploy, smoke, eval, codegen,
   privacy), `docs` (Oathweave sign-in, routing contract, TypeSafe notes, cognitive signals,
-  `openapi.json`), `tooling/release` (vendored release and recovery engine).
+  `openapi.json`), `tooling/release` (product migration and recovery helpers).
 
 ## Checks
 
@@ -63,6 +63,6 @@ its digest in a GitHub release. Hive's signed suite manifest pins that digest.
   them in docs. `emberpath` is the same binary.
 - `@hivemagnus/emberpath` is not published on npm; `@hivemagnus/hive-router` is the legacy
   1.x line, which still bundles the retired UI. Emberpath has no UI of its own.
-- The legacy recovery engine in `tooling/release` is build tooling, not an import from a
+- The migration runtime in `tooling/release` is build tooling, not an import from a
   sibling repository. Keep existing compatibility paths until replacement workflow and
   recovery acceptance passes.

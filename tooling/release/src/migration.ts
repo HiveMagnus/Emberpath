@@ -1,50 +1,13 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { backupStores, type StoreSpec } from './backup.js';
 import { inspectStores, assertQuiesced } from './inspect.js';
-import { findPackageRoot, hash, home, json, withLock, writeJson } from './files.js';
-import {
-  compareVersions,
-  releaseSchema,
-  satisfies,
-  type Release,
-  type Service,
-} from './manifest.js';
+import { findPackageRoot, hash, home, json, run } from './files.js';
+import type { Release, Service } from './manifest.js';
+import { maintenanceActive as managedMaintenance, withMigrationBackup } from './common.js';
+export { schemaCommit, schemaPlan } from './common.js';
 
-export function metadata(packageRoot: string): { version: string; release: string; protocol: 1 } {
-  const pkg = json<{ version: string; hiveRelease?: unknown }>(join(packageRoot, 'package.json'));
-  return {
-    version: pkg.version,
-    release: pkg.hiveRelease ? releaseSchema.parse(pkg.hiveRelease).version : pkg.version,
-    protocol: 1,
-  };
-}
-export function ownRelease(packageRoot: string): Release {
-  return releaseSchema.parse(
-    json<{ hiveRelease: unknown }>(join(packageRoot, 'package.json')).hiveRelease,
-  );
-}
-
-export function schemaPlan(file: string, checksum: string, version: string): { pending: string[] } {
-  if (!existsSync(file)) return { pending: [checksum] };
-  const state = json<{ checksum: string; version: string; readableBy: string }>(file);
-  if (state.checksum === checksum) return { pending: [] };
-  if (compareVersions(state.version, version) > 0) {
-    if (!satisfies(version, state.readableBy))
-      throw new Error('Datastore requires newer code; restore explicitly or upgrade the package');
-    return { pending: [] };
-  }
-  return { pending: [checksum] };
-}
-export function schemaCommit(
-  file: string,
-  checksum: string,
-  version: string,
-  readableBy: string,
-): void {
-  writeJson(file, { schema: 1, checksum, version, readableBy });
-}
 export function commonEnv(): {
   name: string;
   required: boolean;
@@ -171,60 +134,48 @@ export async function guardedMigration<T>(options: {
   release?: Release;
   confirmPlan?: string;
 }): Promise<T | undefined> {
-  return withLock(options.lock, async () => {
-    if (!(await options.pending())) return;
-    if (options.automatic && process.env.HIVE_AUTO_MIGRATE !== 'true')
-      throw new Error(
-        `Pending migrations; run ${options.service === 'memory' ? 'hivemem-server' : options.service === 'iam' ? 'hive-iam-server' : `hive-${options.service}`} migrate before starting (HIVE_AUTO_MIGRATE=false)`,
-      );
-    if (
-      options.automatic &&
-      options.release?.migrations.some(
-        (m) => m.component === options.service && m.impact !== 'fast',
-      )
-    )
-      throw new Error(
-        'Slow or one-way migration requires an explicitly approved hive upgrade plan',
-      );
-    if (options.release && !options.automatic) {
-      const review = migrationReview(options.release, options.service);
-      if (review.approval && options.confirmPlan !== review.approval)
+  return withMigrationBackup({
+    lock: options.lock,
+    pending: options.pending,
+    apply: options.apply,
+    backup: async () => {
+      if (options.automatic && process.env.HIVE_AUTO_MIGRATE !== 'true')
         throw new Error(
-          `Slow or one-way migration requires review of migrate --plan, then --confirm-plan ${review.approval}`,
+          `Pending migrations; run ${options.service === 'memory' ? 'hivemem-server' : options.service === 'iam' ? 'hive-iam-server' : `hive-${options.service}`} migrate before starting (HIVE_AUTO_MIGRATE=false)`,
         );
-    }
-    if (process.platform === 'linux' && options.spec.sqlite.length) assertQuiesced([{ ...options.spec, paths: [] }]);
-    const root = home();
-    const identityFile = join(root, 'config', 'project.json');
-    const installation = existsSync(identityFile)
-      ? json<{ id: string }>(identityFile).id
-      : `standalone-${options.service}`;
-    const destination = join(
-      options.backupDir || process.env.HIVE_BACKUP_DIR || join(dirname(options.lock), 'backups'),
-      `pre-migrate-${Date.now()}-${randomUUID()}`,
-    );
-    await inspectStores([options.spec]);
-    const receipt = await backupStores([options.spec], destination, installation);
-    if (!receipt.completed) throw new Error('Migration refused: backup did not complete');
-    return options.apply();
+      if (
+        options.automatic &&
+        options.release?.migrations.some(
+          (m) => m.component === options.service && m.impact !== 'fast',
+        )
+      )
+        throw new Error(
+          'Slow or one-way migration requires an explicitly approved hive upgrade plan',
+        );
+      if (options.release && !options.automatic) {
+        const review = migrationReview(options.release, options.service);
+        if (review.approval && options.confirmPlan !== review.approval)
+          throw new Error(
+            `Slow or one-way migration requires review of migrate --plan, then --confirm-plan ${review.approval}`,
+          );
+      }
+      if (process.platform === 'linux' && options.spec.sqlite.length) assertQuiesced([{ ...options.spec, paths: [] }]);
+      const root = home();
+      const identityFile = join(root, 'config', 'project.json');
+      const installation = existsSync(identityFile)
+        ? json<{ id: string }>(identityFile).id
+        : `standalone-${options.service}`;
+      const destination = join(
+        options.backupDir || process.env.HIVE_BACKUP_DIR || join(dirname(options.lock), 'backups'),
+        `pre-migrate-${Date.now()}-${randomUUID()}`,
+      );
+      await inspectStores([options.spec]);
+      return backupStores([options.spec], destination, installation);
+    },
   });
 }
-export function writeRuntime(root: string, service: Service, packageRoot: string): void {
-  if (process.env.HIVE_MANAGED_PROJECT)
-    writeJson(join(root, 'run', `${service}-runtime.json`), {
-      ...metadata(packageRoot),
-      pid: process.pid,
-      startedAt: new Date().toISOString(),
-    });
-}
 export function maintenanceActive(path: string): boolean {
-  return (
-    Boolean(process.env.HIVE_MANAGED_PROJECT) &&
-    existsSync(join(home(), 'run/maintenance.json')) &&
-    !/^\/(?:health(?:\/|$)|ready$|healthz$|v1\/health(?:\/|$)|api\/v1\/health(?:\/|$)|api\/hive\/upgrades\/status$)/.test(
-      path,
-    )
-  );
+  return managedMaintenance(path, home(), Boolean(process.env.HIVE_MANAGED_PROJECT));
 }
 
 /** Server commands hand off only to the enrolled installation's pinned launcher. */
@@ -236,7 +187,8 @@ export async function delegate(args: string[]): Promise<number> {
       'This server is not enrolled; run hive adopt --dry-run with its existing configuration',
     );
   const project = json<{ launcher: string }>(file);
-  const { run } = await import('./files.js');
+  if (project.launcher !== '@hivemagnus/hive' || !['upgrade', 'rollback'].includes(args[0] ?? ''))
+    throw new Error('Unsupported launcher or managed operation');
   process.stdout.write(
     await run(
       process.execPath,

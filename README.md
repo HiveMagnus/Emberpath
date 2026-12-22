@@ -1025,7 +1025,7 @@ The evaluation reads credentials from the repository-root `.env` (override with
 | `docs` | [Oathweave sign-in](docs/OATHWEAVE.md), [routing contract](docs/ROUTING_CONTRACT.md), [TypeSafe notes](docs/TYPESAFE_DIRECT_API.md), `openapi.json` |
 | `scripts` | Deploy, smoke, evaluation, code-generation and privacy scripts |
 | `tests` | Vitest suites, Playwright HiveXUI page/redirect checks (`tests/e2e`) and fixtures |
-| `tooling/release` | Vendored release and migration runtime |
+| `tooling/release` | Product migration helpers and legacy launcher client |
 
 ## Managed upgrades
 

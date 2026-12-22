@@ -31,6 +31,7 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
       - run: npm test
+      - run: npm --prefix tooling/release test
       - run: npm run check:openapi
       - run: npm run check:doc-versions
       - run: bash scripts/privacy-output.test.sh
