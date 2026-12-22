@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [2.17.0] - 2026-12-22
+
 ### Changed
 
 - The [dashboard proxy and legacy upgrade routes](README.md#legacy-admin-routes) now link
@@ -23,6 +25,7 @@
   this product and preserves the released migration IDs, order and checksums. Native
   update status uses the product version and no longer reports spurious skew from
   the retired Hive launcher.
+- Update the MySQL driver used by Prisma tooling.
 
 ## [2.16.3] - 2026-12-17
 
