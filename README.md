@@ -711,9 +711,10 @@ under `/data/router`. The image includes neither a PAM helper nor operator accou
 [Oathweave browser sign-in](#oathweave-browser-sign-in) or provide your own `HIVE_ROUTER_OS_AUTH_COMMAND`. Startup
 migrations require verified backups.
 
-`docker-compose.example.yml` is the Compose example from the legacy 1.x line: it builds or
-pulls `ghcr.io/cheftaco/hive-router` and does not run Emberpath 2.x. Its `HIVEXUI_URL` line
-shows where the setting goes; only Emberpath reads it.
+The [legacy Compose example](docker-compose.example.yml) is for an existing Hive Router
+1.x installation only. Set `HIVE_ROUTER_IMAGE` to the exact image you previously used.
+The old monorepo build context is absent from this repository. Keep legacy data separate.
+For a new installation, [run the Emberpath image](#run-the-image-on-its-own).
 
 ### Container health probes
 
