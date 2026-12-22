@@ -17,6 +17,13 @@ export const requestCounter = new Counter({
   registers: [metricsRegistry],
 });
 
+export const legacyAdminRequests = new Counter({
+  name: `${prefix}legacy_admin_requests_total`,
+  help: 'Requests to the legacy dashboard proxy and UI upgrade operations, including refusals',
+  labelNames: ['operation', 'method', 'status_class'] as const,
+  registers: [metricsRegistry],
+});
+
 export const requestDuration = new Histogram({
   name: `${prefix}request_duration_ms`,
   help: 'Request duration in milliseconds',

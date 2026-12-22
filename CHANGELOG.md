@@ -4,6 +4,10 @@
 
 ### Changed
 
+- The [dashboard proxy and legacy upgrade routes](README.md#legacy-admin-routes) now link
+  to migration guidance and record aggregate usage on the protected metrics endpoint.
+  Existing clients retain their access and response formats.
+
 - The server bundles only product migration helpers and the legacy upgrade client. Existing
   managed installations still delegate upgrade and rollback to their pinned launcher. The local
   helpers share HiveCommon's lock, backup gate and storage marker behavior.

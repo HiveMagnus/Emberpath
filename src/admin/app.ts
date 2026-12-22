@@ -5,6 +5,7 @@ import { parseExecutionRef, formatExecutionRef } from '@hivemagnus/hive-common/e
 import { packageRoot as releasePackageRoot } from '../config/paths.js';
 import { routerRelease } from '../storage-release.js';
 import { compatibilityWarnings, coordinatorRequest, durableUpgradeStatus, home as upgradeHome, maintenanceActive, metadata, projectFile, updateStatus } from '../release/runtime.js';
+import { observeLegacyAdminRoutes } from './legacy-routes.js';
 import { UpgradeApplyRequest, UpgradePlanRequest } from '../contracts/upgrades.js';
 import { HTTPException } from 'hono/http-exception';
 import {importConfiguration} from './config-transfer.js';
@@ -1404,6 +1405,7 @@ interface AdminAppDependencies {
 export function createAdminApp(dependencies: AdminAppDependencies = {}): Hono<{ Variables: AppVariables }> {
   const env = loadEnv();
   const app = new Hono<{ Variables: AppVariables }>();
+  app.use('*', observeLegacyAdminRoutes);
   app.use('*', async (c,next)=>{if(maintenanceActive(new URL(c.req.url).pathname))return c.json({error:'Hive is undergoing maintenance'},503);await next();});
   const authorizeExporter = dependencies.authorizeSecurityExporterToken ?? authorizeSecurityExporterToken;
   if (!dependencies.authorizeSecurityExporterToken) warnLegacySecurityExporterSettings(env);
