@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+export const legacyAdminGuide = 'https://github.com/HiveMagnus/Emberpath/blob/main/README.md#legacy-admin-routes';
+
 export const UpgradePlanRequest = z
   .object({
     to: z

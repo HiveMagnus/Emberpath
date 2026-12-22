@@ -1040,6 +1040,31 @@ startup migrations outside a managed install. Slow or one-way automatic migratio
 or reseeds existing accounts. See [UPGRADING.md](https://github.com/HiveMagnus/Hive/blob/v1.2.2/UPGRADING.md)
 for adoption, compatibility, recovery, update notices and container controls.
 
+## Legacy admin routes
+
+The following Emberpath admin routes are deprecated. They still work for existing clients.
+Their responses include a `Link` with `rel="deprecation"` pointing here, including on refused
+requests. There is no scheduled shutdown. A breaking removal requires a major release and a
+transition of at least 30 days after the replacement ships.
+
+| Route | Prometheus operation | Migration |
+| --- | --- | --- |
+| `/dashboard` and subpages | `dashboard_page` | Use HiveXUI for the Memory console. |
+| `/dashboard/login` | `dashboard_login` | Sign into HiveXUI. Give automation its own scoped HiveMem credential. |
+| `/dashboard/api/*` | `dashboard_api` | Verify the corresponding HiveMem `/v1` operation, scope and response before moving each caller. Do not send dashboard cookies to the replacement. |
+| `GET /api/hive/updates` | `updates` | Check releases with the installation's controller. |
+| `GET /api/hive/upgrades/status` | `upgrade_status` | Read the controller's upgrade result. |
+| `POST /api/hive/upgrades/plan` | `upgrade_plan` | Review the upgrade with the installation's controller. |
+| `POST /api/hive/upgrades/apply` | `upgrade_apply` | Follow [Managed upgrades](#managed-upgrades) for the installed launcher. |
+
+Use the protected admin `/metrics` endpoint to track `hive_router_legacy_admin_requests_total`
+(the prefix follows `PROMETHEUS_PREFIX`). The only labels are `operation`, a bounded `method`
+and `status_class`. Compare scrapes before and after an authenticated `GET /api/hive/updates`
+to verify that the `updates`, `GET`, `2xx` counter increases. Check refused attempts separately
+from successes. These counts reset on restart and cover only traffic through this process.
+Missing samples, dormant recovery clients and direct HiveMem traffic require separate checks.
+Keep the current integration while a required replacement is unavailable.
+
 ## Browser administration contracts
 
 `src/contracts/model-admin.ts` is the browser-safe Zod contract for provider and

@@ -8230,6 +8230,10 @@
     },
     "/api/hive/updates": {
       "get": {
+        "deprecated": true,
+        "externalDocs": {
+          "url": "https://github.com/HiveMagnus/Emberpath/blob/main/README.md#legacy-admin-routes"
+        },
         "responses": {
           "200": {
             "description": "Success"
@@ -8254,6 +8258,10 @@
     },
     "/api/hive/upgrades/apply": {
       "post": {
+        "deprecated": true,
+        "externalDocs": {
+          "url": "https://github.com/HiveMagnus/Emberpath/blob/main/README.md#legacy-admin-routes"
+        },
         "responses": {
           "200": {
             "description": "Success"
@@ -8281,6 +8289,10 @@
     },
     "/api/hive/upgrades/plan": {
       "post": {
+        "deprecated": true,
+        "externalDocs": {
+          "url": "https://github.com/HiveMagnus/Emberpath/blob/main/README.md#legacy-admin-routes"
+        },
         "responses": {
           "200": {
             "description": "Success"
@@ -8305,6 +8317,10 @@
     },
     "/api/hive/upgrades/status": {
       "get": {
+        "deprecated": true,
+        "externalDocs": {
+          "url": "https://github.com/HiveMagnus/Emberpath/blob/main/README.md#legacy-admin-routes"
+        },
         "responses": {
           "200": {
             "description": "Success"

@@ -2,6 +2,7 @@ import {consoleAdminOpenApi} from './console-admin.js';
 import type { ProviderKind } from '../generated/prisma/client.js';
 import { packageInfo } from '../config/paths.js';
 import { z } from 'zod';
+import { legacyAdminGuide } from '../contracts/upgrades.js';
 import { actorCredentialSchema } from '../admin/actor-credentials.js';
 import {modelAdminOpenApi} from './model-admin.js';
 import { decisionsRequestSchema } from '../decisions-api/schema.js';
@@ -89,7 +90,7 @@ export function buildRouterOpenApiDocument(adminBaseUrl: string): Record<string,
     ['/api/hive/upgrades/status','get','Durable upgrade coordinator outcome'],
     ['/api/hive/upgrades/plan','post','Prepare a reviewed release upgrade plan'],
     ['/api/hive/upgrades/apply','post','Apply the exact reviewed plan with recent operator authentication'],
-  ]) paths[path!] = {[method!]:{summary,security:[{adminSession:[]}],responses:{'200':{description:'Success'},...(path?.endsWith('/apply')?{'202':{description:'Upgrade accepted'}}:{}),'401':{description:'Authentication required'},'403':{description:method==='get'?'Permission check failed':'Permission, recent authentication (STEP_UP_REQUIRED) or origin check failed'},'409':{description:'Upgrade plan changed or coordinator is unavailable'}}}};
+  ]) paths[path!] = {[method!]:{summary,deprecated:true,externalDocs:{url:legacyAdminGuide},security:[{adminSession:[]}],responses:{'200':{description:'Success'},...(path?.endsWith('/apply')?{'202':{description:'Upgrade accepted'}}:{}),'401':{description:'Authentication required'},'403':{description:method==='get'?'Permission check failed':'Permission, recent authentication (STEP_UP_REQUIRED) or origin check failed'},'409':{description:'Upgrade plan changed or coordinator is unavailable'}}}};
   for (const path of ['/api/docs/index','/api/docs/openapi.json','/api/docs/providers/{providerId}']) paths[path]={get:{summary:'Authenticated API documentation',security:[{resourceBearer:[]},{adminSession:[]}],...(path.includes('{providerId}')?{parameters:[{name:'providerId',in:'path',required:true,schema:{type:'string'}}]}:{}),responses:{'200':{description:'Documentation'},'401':{description:'Authentication required'}}}};
   for (const [path, method] of [['/api/client-keys/operations/{operationId}', 'post'], ['/api/client-keys/operations/{operationId}/receipt', 'delete']] as const) paths[path] = { [method]: {
     summary: method === 'post' ? 'Apply or replay an owned, idempotent native credential operation' : 'Acknowledge an owned credential receipt',

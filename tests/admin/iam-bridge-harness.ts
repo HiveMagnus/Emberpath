@@ -33,6 +33,17 @@ export async function startBridgeHarness(bridge: 'legacy' | 'off' | undefined): 
     request.resume();
     request.on('end', () => {
       response.setHeader('content-type', 'application/json');
+      if (request.url?.startsWith('/dashboard/')) {
+        response.setHeader('cache-control', 'no-store');
+        response.setHeader('link', '</v1/capabilities>; rel="help"');
+        if (request.url === '/dashboard/login') {
+          response.statusCode = 303;
+          response.setHeader('location', '/dashboard');
+          response.setHeader('set-cookie', ['hivemem_dash=fresh; HttpOnly', 'hivemem_old=; Max-Age=0']);
+        }
+        if (request.method === 'DELETE') response.statusCode = 403;
+        return response.end(JSON.stringify({ cookie: request.headers.cookie }));
+      }
       if (request.url === '/api/v1/oauth/token') return response.end(JSON.stringify({ access_token: 'synthetic-proxy-token', expires_in: 300, token_type: 'Bearer' }));
       if (request.url === '/v1/capabilities') return response.end(JSON.stringify({ credential_expiry: 'absolute-deadline' }));
       if (request.method === 'POST' && request.url === '/api/v1/service-accounts') return response.end(JSON.stringify({ id: 'sa-new', apiKey: 'synthetic-service-account-key' }));
