@@ -45,6 +45,22 @@ describe('EMBERPATH_IAM_BRIDGE=off', () => {
     expect(harness.oathweaveCalls()).toEqual([]);
   });
 
+  it('acknowledges a retained native actor receipt without calling the retired bridge', async () => {
+    const app = await harness.app();
+    const { prisma } = await import('../../src/storage/client.js');
+    await prisma.actorEnrollment.update({ where: { actorId: 'agent-1' }, data: {
+      encryptedSecrets: 'synthetic-encrypted-receipt', receiptExpiresAt: new Date(Date.now() + 60_000),
+    } });
+    const path = '/api/hive/actors/agent-1/receipt';
+    expect((await app.request(path, { method: 'DELETE' })).status).toBe(401);
+    const read = () => prisma.actorEnrollment.findUnique({ where: { actorId: 'agent-1' },
+      select: { encryptedSecrets: true, receiptExpiresAt: true } });
+    expect((await read())?.encryptedSecrets).toBe('synthetic-encrypted-receipt');
+    expect((await app.request(path, { method: 'DELETE', headers: { cookie: harness.cookie() } })).status).toBe(200);
+    expect(await read()).toEqual({ encryptedSecrets: null, receiptExpiresAt: null });
+    expect(harness.oathweaveCalls()).toEqual([]);
+  });
+
   it('still needs a signed-in operator before saying so', async () => {
     const app = await harness.app();
     expect((await app.request('/api/iam/users')).status).toBe(401);

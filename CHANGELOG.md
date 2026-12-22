@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Removed
+
+- Removed the unused IAM proxy request generator and its snapshot. Existing bridge
+  refusals, account containment and recovery routes keep their current behavior.
+
 ### Fixed
 
 - Health now reports the installed Emberpath release. The migration history belongs to
