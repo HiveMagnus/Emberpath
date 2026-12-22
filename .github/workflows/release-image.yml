@@ -78,7 +78,20 @@ jobs:
             echo "Refusing to overwrite $IMAGE:$version" >&2; exit 1
           fi
           docker buildx imagetools create --tag "$IMAGE:$version" "$IMAGE@$AMD64" "$IMAGE@$ARM64"
-          digest=$(docker buildx imagetools inspect "$IMAGE:$version" --format '{{json .Manifest.Digest}}' | tr -d '"')
+          # The index tag can appear before the registry serves its content.
+          # Retry reads only. Require the two original builds before attesting.
+          for delay in 0 2 4 8 16 30; do
+            sleep "$delay"
+            if index=$(docker buildx imagetools inspect "$IMAGE:$version" --format '{{json .Manifest}}'); then
+              break
+            fi
+          done
+          digest=$(jq -er --arg amd "$AMD64" --arg arm "$ARM64" '
+            select((.manifests | length) == 2 and
+              any(.manifests[]; .platform.os=="linux" and .platform.architecture=="amd64" and .digest==$amd) and
+              any(.manifests[]; .platform.os=="linux" and .platform.architecture=="arm64" and .digest==$arm))
+            | .digest | select(test("^sha256:[a-f0-9]{64}$"))
+          ' <<< "$index")
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "$IMAGE@$digest" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/attest-build-provenance@96278af6caaf10aea03fd8d33a09a777ca52d62f # v3.2.0

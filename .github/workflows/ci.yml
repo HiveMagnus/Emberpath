@@ -31,6 +31,7 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
       - run: npm test
+      - run: node --test scripts/recover-image-release.test.mjs
       - run: npm --prefix tooling/release test
       - run: npm run check:openapi
       - run: npm run check:doc-versions
