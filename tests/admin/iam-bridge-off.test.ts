@@ -2,6 +2,7 @@
 // proxy and the actor lifecycle answer 410 IAM_BRIDGE_DISABLED; reads that used Oathweave data
 // come back without it.
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { packageInfo } from '../../src/config/paths.js';
 import { actorEnrollment, startBridgeHarness, type BridgeHarness } from './iam-bridge-harness.js';
 
 let harness: BridgeHarness;
@@ -21,6 +22,21 @@ async function expectBridgeDisabled(response: Response): Promise<void> {
 }
 
 describe('EMBERPATH_IAM_BRIDGE=off', () => {
+  it('reports the installed release on health and native updates without contacting the coordinator', async () => {
+    const app = await harness.app();
+    const { version } = packageInfo();
+    const health = await app.request('/health');
+    expect(await health.json()).toMatchObject({ version, release: version, protocol: 1 });
+    const headers = { cookie: harness.cookie() };
+    const updates = await app.request('/api/hive/updates', { headers });
+    expect(await updates.json()).toMatchObject({ enabled: false, installed: version, canApply: false });
+    const status = await app.request('/api/hive/status', { headers });
+    const body = await status.json() as { apps: Array<{ key: string; checks: Array<{ name: string; message: string }> }> };
+    const skew = body.apps.find(item => item.key === 'router')!.checks.filter(check => check.name === 'version-compatibility');
+    expect(skew.every(check => check.message.startsWith('memory:'))).toBe(true);
+    expect(harness.oathweaveCalls()).toEqual([]);
+  });
+
   it('answers 410 on the Oathweave admin proxy, for reads and writes, and calls nothing', async () => {
     const app = await harness.app();
     await expectBridgeDisabled(await app.request('/api/iam/users?limit=5', { headers: { cookie: harness.cookie() } }));

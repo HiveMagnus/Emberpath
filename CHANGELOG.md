@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Fixed
+
+- Health now reports the installed Emberpath release. The migration history belongs to
+  this product and preserves the released migration IDs, order and checksums. Native
+  update status uses the product version and no longer reports spurious skew from
+  the retired Hive launcher.
+
 ## [2.16.3] - 2026-12-17
 
 ### Fixed

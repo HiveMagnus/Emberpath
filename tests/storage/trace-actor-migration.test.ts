@@ -12,8 +12,20 @@ vi.stubEnv('DATABASE_URL', 'file:' + databasePath);
 afterAll(() => {vi.unstubAllEnvs(); rmSync(directory, {recursive: true, force: true});});
 
 const sha256 = (path: string) => createHash('sha256').update(readFileSync(new URL(path, import.meta.url))).digest('hex');
-type ReleaseMigration = {component: string; id: string; checksum: string; impact: string};
-const release = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).hiveRelease as {migrations: ReleaseMigration[]};
+import { routerRelease } from '../../src/storage-release.js';
+import { packageInfo } from '../../src/config/paths.js';
+import { releaseSchema, satisfies } from '../../src/release/runtime.js';
+const release = releaseSchema.parse(routerRelease());
+
+it('reports the installed product without a launcher bundle and preserves the reader floor', () => {
+  const { version, name } = packageInfo();
+  expect(release.version).toBe(version);
+  expect(release.components).toEqual({ [name]: version });
+  expect(release.migrations.every(m => m.component === 'router')).toBe(true);
+  expect(satisfies('1.0.2', release.dataCompatibility.router!)).toBe(false);
+  expect(satisfies('1.0.3', release.dataCompatibility.router!)).toBe(true);
+  expect(satisfies(version, release.dataCompatibility.router!)).toBe(true);
+});
 
 describe('router data format migrations', () => {
   it('pins each router format file by checksum and keeps released formats immutable', () => {
