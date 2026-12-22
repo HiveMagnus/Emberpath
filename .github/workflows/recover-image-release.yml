@@ -1,0 +1,73 @@
+name: Recover image release metadata
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing immutable source tag
+        required: true
+      expected_digest:
+        description: Exact index digest from the original build
+        required: true
+      build_run:
+        description: Original release-image workflow run ID
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: release-image
+  cancel-in-progress: false
+jobs:
+  recover:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.22.3
+          package-manager-cache: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Verify the original build and immutable image
+        id: verified
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          EXPECTED_DIGEST: ${{ inputs.expected_digest }}
+          BUILD_RUN: ${{ inputs.build_run }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          node --test scripts/recover-image-release.test.mjs
+          node scripts/recover-image-release.mjs
+      - uses: actions/attest-build-provenance@96278af6caaf10aea03fd8d33a09a777ca52d62f # v3.2.0
+        with:
+          subject-name: ghcr.io/hivemagnus/emberpath
+          subject-digest: ${{ steps.verified.outputs.digest }}
+          push-to-registry: true
+      - name: Record the existing image in the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.verified.outputs.tag }}
+          DIGEST: ${{ steps.verified.outputs.digest }}
+          BUILD_RUN: ${{ inputs.build_run }}
+          SOURCE: ${{ steps.verified.outputs.commit }}
+        run: |
+          set -euo pipefail
+          test "$(docker buildx imagetools inspect "ghcr.io/hivemagnus/emberpath:${RELEASE_TAG#v}" --format '{{.Manifest.Digest}}')" = "$DIGEST"
+          gh release create "$RELEASE_TAG" --verify-tag --title "$RELEASE_TAG" --notes "Image: \`ghcr.io/hivemagnus/emberpath@$DIGEST\`
+
+          Original source [$SOURCE](https://github.com/HiveMagnus/Emberpath/commit/$SOURCE) and [build](https://github.com/HiveMagnus/Emberpath/actions/runs/$BUILD_RUN). The [recovery workflow](https://github.com/HiveMagnus/Emberpath/actions/runs/$GITHUB_RUN_ID) verified and attested the existing index without rebuilding it."
