@@ -9,15 +9,7 @@ import type { HeuristicAction } from './types.js';
 /** The routes the shadow decision model looks at. */
 const SHADOW_DECISION_ENDPOINT_KINDS = new Set(['v1.chat.completions', 'v1.responses', 'v1.completions']);
 
-export interface HeuristicOptions {
-  /**
-   * False keeps the request away from the shadow decision model, which is an outside service:
-   * the calling key restricts where its prompts may go (see `allowsShadowDecision`).
-   */
-  shadowDecision?: boolean | undefined;
-}
-
-export async function evaluateHeuristics(route: RouteRequest, options: HeuristicOptions = {}): Promise<RouteObservation[]> {
+export async function evaluateHeuristics(route: RouteRequest): Promise<RouteObservation[]> {
   const rules = await prisma.heuristicRule.findMany({
     where: { enabled: true },
     orderBy: { score: 'desc' },
@@ -92,9 +84,15 @@ export async function evaluateHeuristics(route: RouteRequest, options: Heuristic
     });
   }
 
+  return observations;
+}
+
+/** Only called after deterministic routing and key authorization. */
+export async function shadowObservations(route: RouteRequest, consent: boolean): Promise<RouteObservation[]> {
+  const observations: RouteObservation[] = [];
   const env = loadEnv();
   if ((env.HIVE_TYPESAFE_AI_KEY || env.HIVE_ROUTER_OPENROUTER_KEY) && env.HIVE_ROUTER_DECISION_MODE === "shadow") {
-    if (options.shadowDecision === false) {
+    if (!consent) {
       if (SHADOW_DECISION_ENDPOINT_KINDS.has(route.endpointKind)) {
         observations.push({ name: env.HIVE_TYPESAFE_AI_KEY ? 'jev-decision' : 'openrouter-decision', category: 'decisioning', score: 0, action: 'trace-detail', details: JSON.stringify({ status: 'skipped', reason: 'key_restricted' }) });
       }

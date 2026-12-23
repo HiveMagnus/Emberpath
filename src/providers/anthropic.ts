@@ -1,3 +1,4 @@
+import { permittedTranslation } from '../security/inference-policy.js';
 import { ProviderKind } from '../generated/prisma/client.js';
 import { peekStreamStart } from '../api/stream-failover.js';
 import type { UsageSnapshot } from '../telemetry/tracing.js';
@@ -692,6 +693,7 @@ export class AnthropicAdapter implements ProviderAdapter {
     }
 
     const payload = buildAnthropicRequest(route);
+    if (!permittedTranslation(route, payload, 'anthropic')) return { response: Response.json({ error: 'Restricted provider payload' }, { status: 403 }) };
     const upstream = await providerFetch(`${base}/v1/messages`, {
       method: 'POST',
       headers: this.headers(provider, true),

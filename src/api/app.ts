@@ -10,10 +10,11 @@ import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { HTTPException } from 'hono/http-exception';
 import { routePath } from 'hono/route';
+import { permittedInput, unambiguousJson } from '../security/inference-policy.js';
 import { decodeInferenceBody } from './request-body.js';
 import { outputAllowance } from './output-allowance.js';
 import { CACHE_HEADER, lookupCachedResponse, planResponseCache, storeCachedResponse, type CachedResponse } from './response-cache.js';
-import { acquireKeySlot, allowsShadowDecision, applyClientKeyAccess, filterOllamaListing, modelAllowed, readClientKeyAccess, type ClientKeyAccess } from '../security/key-access.js';
+import { acquireKeySlot, allowsShadowDecision, applyClientKeyAccess, filterOllamaListing, modelAllowed, providerAllowed, readClientKeyAccess, type ClientKeyAccess } from '../security/key-access.js';
 import type { Context } from 'hono';
 import { ZodError } from 'zod';
 import type { AppVariables } from '../types/app.js';
@@ -22,6 +23,7 @@ import { requireApiKey } from '../security/api-auth.js';
 import { clientResponseHeaderName, parseHeaderNameList, redactHeaders } from '../security/headers.js';
 import { listProviderRuntimes, getProviderAdapter } from '../providers/index.js';
 import type { EndpointKind, ProviderExecution, ProviderRuntime, RouteDecision, RouteRequest } from '../providers/types.js';
+import { shadowObservations } from '../routing/heuristics.js';
 import { resolveRoute } from '../routing/service.js';
 import { withResolvedRouteModel } from '../routing/request-body.js';
 import { addTraceEvent, finalizeTrace, startTrace } from '../telemetry/tracing.js';
@@ -257,7 +259,14 @@ async function buildRouteRequest(
   const path = options.upstreamPath ?? routePath(context);
   const queryString = new URL(context.req.url).search;
   let contentType = context.req.header('content-type') ?? undefined;
+  const restrictedInference = readClientKeyAccess(context.get('clientApiKey')?.metadataJson).restrictedInference;
   const headers = Object.fromEntries(context.req.raw.headers.entries());
+  const deny = (): never => {
+    log('warn', 'Restricted inference request denied', { requestId: context.get('requestId'), endpointKind });
+    throw new HTTPException(403, { message: 'Request exceeds restricted inference policy' });
+  };
+  if (restrictedInference && (method !== 'POST' || queryString || headers['content-encoding']
+      || !['v1.chat.completions','v1.responses','v1.completions'].includes(endpointKind))) deny();
 
   let bodyBuffer: Uint8Array | undefined;
   let requestBodyText: string | undefined;
@@ -298,6 +307,10 @@ async function buildRouteRequest(
     }
   }
 
+  if (restrictedInference) {
+    if (!requestBodyText || !bodyBuffer || !Buffer.from(bodyBuffer).equals(Buffer.from(requestBodyText)) ||
+        !unambiguousJson(requestBodyText) || !permittedInput(endpointKind, requestBodyJson)) deny();
+  }
   const body = (requestBodyJson ?? {}) as Record<string, unknown>;
   const model = typeof body.model === 'string'
     ? body.model
@@ -322,7 +335,8 @@ async function buildRouteRequest(
     jsonSchemaRequested,
     modalities: collectModalities(requestBodyJson, contentType, path),
     contentType,
-    headers,
+    headers: restrictedInference ? { 'content-type': 'application/json' } : headers,
+    ...(restrictedInference ? { restrictedInference: true } : {}),
     requestBodyText,
     requestBodyJson,
     bodyBuffer,
@@ -778,7 +792,10 @@ async function executeRoute(
 
   const providers = await listProviderRuntimes();
   const keyAccess = readClientKeyAccess(clientKey?.metadataJson);
-  const decision = applyClientKeyAccess(await resolveRoute(route, providers, undefined, { shadowDecision: allowsShadowDecision(clientKey?.metadataJson) }), route, keyAccess, providers);
+  const decision = applyClientKeyAccess(await resolveRoute(route, providers), route, keyAccess, providers);
+  if (!decision.denialReason && decision.selectedProviderId) {
+    decision.observations.push(...await shadowObservations(route, allowsShadowDecision(clientKey?.metadataJson)));
+  }
   const attribution = inboundAttribution(route);
 
   const trace = await startTrace({
@@ -821,7 +838,7 @@ async function executeRoute(
   }
 
   // A telemetry request measures a fresh answer, so it neither reads nor fills the cache.
-  const cachePlan = telemetryPlan ? undefined : planResponseCache(route, clientKey?.id);
+  const cachePlan = telemetryPlan || route.restrictedInference ? undefined : planResponseCache(route, clientKey?.id);
   const cached = cachePlan?.lookup ? lookupCachedResponse(cachePlan.key) : undefined;
   if (cached) return answerFromCache(route, trace.traceId, cached, quotaWarnings, startedAt);
 
@@ -1156,7 +1173,7 @@ async function executeDecisions(context: Context<{ Variables: AppVariables }>): 
   // Images are judged per backend by the planner, which names the feature when
   // a backend cannot take them, so they do not filter candidates here.
   const clientKey = context.get('clientApiKey');
-  const decision = applyClientKeyAccess(await resolveRoute({ ...route, modalities: [] }, providers, undefined, { shadowDecision: allowsShadowDecision(clientKey?.metadataJson) }), route, readClientKeyAccess(clientKey?.metadataJson), providers);
+  const decision = applyClientKeyAccess(await resolveRoute({ ...route, modalities: [] }, providers), route, readClientKeyAccess(clientKey?.metadataJson), providers);
   const attribution = inboundAttribution(route);
   const trace = await startTrace({
     requestId: route.requestId,
@@ -1274,7 +1291,7 @@ async function listAggregatedModels(access: ClientKeyAccess = {}): Promise<Respo
   const providerIdsWithStoredModels = new Set(providers.map((model) => model.providerId));
   const liveProviderModels = (
     await Promise.all(
-      runtimes.map((provider) => (
+      runtimes.filter(provider => providerAllowed(access.allowedProviders, provider)).map((provider) => (
         providerIdsWithStoredModels.has(provider.id)
           ? Promise.resolve([])
           : cachedLiveProviderModels(provider)
@@ -1285,6 +1302,7 @@ async function listAggregatedModels(access: ClientKeyAccess = {}): Promise<Respo
   const dataMap = new Map<string, AggregatedModelEntry>();
 
   for (const alias of aliases) {
+    if (access.restrictedInference && !modelAllowed(access.allowedModels, alias.upstreamModel)) continue;
     dataMap.set(`alias:${alias.alias}`, {
       id: alias.alias,
       object: 'model',
@@ -1357,7 +1375,12 @@ export function createApiApp(): Hono<{ Variables: AppVariables }> {
   });
   registerHealthProbes(app);
 
-  app.get('/v1/models', async (context) => listAggregatedModels(readClientKeyAccess(context.get('clientApiKey')?.metadataJson)));
+  app.get('/v1/models', async (context) => {
+    const access = readClientKeyAccess(context.get('clientApiKey')?.metadataJson);
+    if (access.restrictedInference && (!access.allowedProviders?.length || !access.allowedModels?.length))
+      return context.json({ error: 'Restricted inference requires model and provider allowlists' }, 403);
+    return listAggregatedModels(access);
+  });
   app.post('/v1/responses', (context) => handleRouteExecution(context, 'v1.responses'));
   app.post('/v1/chat/completions', (context) => handleRouteExecution(context, 'v1.chat.completions'));
   app.post('/v1/completions', (context) => handleRouteExecution(context, 'v1.completions'));

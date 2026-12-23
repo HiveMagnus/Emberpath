@@ -1,6 +1,6 @@
 import { ProviderKind, type RouteRule, type ModelAlias } from '../generated/prisma/client.js';
 import { prisma } from '../storage/client.js';
-import { evaluateHeuristics, type HeuristicOptions } from './heuristics.js';
+import { evaluateHeuristics } from './heuristics.js';
 import { resolveAdaptiveScores } from './adaptive.js';
 import { computeObjectiveScore, loadRoutingObjectiveConfig, type RoutingObjectiveConfig } from './objective.js';
 import type { ProviderRuntime, RouteDecision, RouteObservation, RouteRequest } from '../providers/types.js';
@@ -82,9 +82,8 @@ export async function resolveRoute(
   route: RouteRequest,
   providers: ProviderRuntime[],
   proposed?: { rules?: RouteRule[]; alias?: ModelAlias | null; objective?: RoutingObjectiveConfig },
-  options: HeuristicOptions = {},
 ): Promise<RouteDecision> {
-  const observations = await evaluateHeuristics(route, options);
+  const observations = await evaluateHeuristics(route);
   const rules = proposed?.rules ?? await prisma.routeRule.findMany({
     where: { enabled: true },
     orderBy: [{ priority: 'asc' }, { name: 'asc' }],

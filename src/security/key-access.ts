@@ -7,6 +7,7 @@ import { safeJsonParse } from '../utils/json.js';
  * A key without a list may use every model or provider, as before.
  */
 export interface ClientKeyAccess {
+  restrictedInference?: boolean;
   allowedModels?: string[] | undefined;
   allowedProviders?: string[] | undefined;
 }
@@ -16,8 +17,8 @@ function stringList(value: unknown): string[] | undefined {
 }
 
 export function readClientKeyAccess(metadataJson: string | null | undefined): ClientKeyAccess {
-  const metadata = safeJsonParse<{ allowedModels?: unknown; allowedProviders?: unknown }>(metadataJson ?? null, {});
-  return { allowedModels: stringList(metadata.allowedModels), allowedProviders: stringList(metadata.allowedProviders) };
+  const metadata = safeJsonParse<{ restrictedInference?: boolean; allowedModels?: unknown; allowedProviders?: unknown }>(metadataJson ?? null, {});
+  return { ...(metadata.restrictedInference === true ? { restrictedInference: true } : {}), allowedModels: stringList(metadata.allowedModels), allowedProviders: stringList(metadata.allowedProviders) };
 }
 
 /**
@@ -27,8 +28,9 @@ export function readClientKeyAccess(metadataJson: string | null | undefined): Cl
  * "metadata-only"`).
  */
 export function allowsShadowDecision(metadataJson: string | null | undefined): boolean {
-  const metadata = safeJsonParse<{ allowedProviders?: unknown; tracePrivacy?: unknown }>(metadataJson ?? null, {});
-  return !Array.isArray(metadata.allowedProviders) && metadata.tracePrivacy !== 'metadata-only';
+  const metadata = safeJsonParse<{ allowShadowDecision?: unknown; restrictedInference?: unknown; allowedModels?: unknown; allowedProviders?: unknown; tracePrivacy?: unknown }>(metadataJson ?? null, {});
+  return metadata.allowShadowDecision === true && !metadata.restrictedInference && !Array.isArray(metadata.allowedModels)
+    && !Array.isArray(metadata.allowedProviders) && metadata.tracePrivacy !== 'metadata-only';
 }
 
 export function modelAllowed(patterns: readonly string[] | undefined, model: string | undefined): boolean {
@@ -71,6 +73,8 @@ export function providerAllowed(allowed: readonly string[] | undefined, provider
  * names no model is allowed only when it reads (GET), such as a model listing.
  */
 export function applyClientKeyAccess(decision: RouteDecision, route: Pick<RouteRequest, 'model' | 'method' | 'routingTrait'>, access: ClientKeyAccess, providers: readonly ProviderRuntime[]): RouteDecision {
+  if (access.restrictedInference && (!access.allowedProviders?.length || !access.allowedModels?.length ||
+      !modelAllowed(access.allowedModels, decision.targetModel))) return deny(decision, 'Restricted inference requires an approved target model and provider');
   if (decision.denialReason || (!access.allowedModels && !access.allowedProviders)) return decision;
   if (access.allowedModels) {
     // With a trait the body's model plays no part in routing, so it grants nothing here.

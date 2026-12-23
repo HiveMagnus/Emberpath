@@ -56,6 +56,7 @@ export interface ProviderRuntime {
 }
 
 export interface RouteRequest {
+  restrictedInference?: boolean;
   signal?: AbortSignal;
   requestId: string;
   method: string;
