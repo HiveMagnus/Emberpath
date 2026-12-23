@@ -6,9 +6,25 @@ import type { RouteRequest } from '../providers/types.js';
 const text = z.union([z.string(), z.array(z.strictObject({
   type: z.enum(['text', 'input_text', 'output_text']), text: z.string(),
 }))]);
+// Only local references can be resolved without a second document.
+function localReferences(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return true;
+  return Object.entries(value).every(([key, item]) => {
+    if (['$ref', '$recursiveRef', '$dynamicRef'].includes(key)) return typeof item === 'string' && item.startsWith('#');
+    return localReferences(item);
+  });
+}
+const schema = z.record(z.string(), z.unknown()).refine(localReferences);
+const responseFormat = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('text') }),
+  z.strictObject({ type: z.literal('json_object') }),
+  z.strictObject({ type: z.literal('json_schema'), json_schema: z.strictObject({
+    name: z.string(), description: z.string().optional(), schema, strict: z.boolean().optional(),
+  }) }),
+]);
 const definition = z.strictObject({
   name: z.string().min(1), description: z.string().optional(),
-  parameters: z.record(z.string(), z.unknown()).optional(), strict: z.boolean().optional(),
+  parameters: schema.optional(), strict: z.boolean().optional(),
 });
 const fn = z.literal('function');
 const tools = z.array(z.union([
@@ -35,11 +51,13 @@ const functionOptions = {
   parallel_tool_calls: z.boolean().optional(), reasoning_effort: z.string().optional(),
 };
 const chat = z.strictObject({ ...common, ...functionOptions, messages: z.array(message),
+  seed: z.int().optional(), response_format: responseFormat.optional(),
   max_completion_tokens: z.int().positive().optional(),
   stream_options: z.strictObject({ include_usage: z.boolean() }).optional(),
   chat_template_kwargs: z.strictObject({ enable_thinking: z.boolean().optional() }).optional(),
 });
 const responses = z.strictObject({ ...common, ...functionOptions, input,
+  response_format: responseFormat.optional(),
   instructions: z.string().optional(), store: z.literal(false).optional(),
   max_output_tokens: z.int().positive().optional(),
   reasoning: z.strictObject({ effort: z.string() }).optional(),
@@ -89,7 +107,7 @@ const anthropic = z.strictObject({
     z.strictObject({ type: z.literal('tool_use'), name: z.string(), id: z.string(), input: z.unknown() }),
     z.strictObject({ type: z.literal('tool_result'), tool_use_id: z.string(), content: z.union([z.string(), z.array(block)]) }),
   ])) })),
-  tools: z.array(z.strictObject({ name: z.string(), description: z.string().optional(), input_schema: z.unknown() })).optional(),
+  tools: z.array(z.strictObject({ name: z.string(), description: z.string().optional(), input_schema: schema })).optional(),
   tool_choice: z.strictObject({ type: z.enum(['auto','any','none']), disable_parallel_tool_use: z.boolean().optional() }).optional(),
   stream: z.boolean().optional(), temperature: z.number().optional(), top_p: z.number().optional(),
   stop_sequences: z.array(z.string()).optional(),

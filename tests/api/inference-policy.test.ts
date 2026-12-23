@@ -31,3 +31,13 @@ it('recognises escaped duplicates without confusing independent objects and stri
   expect(unambiguousJson(JSON.stringify([{ model:'two "model": fields' },{ model:'x' }]))).toBe(true);
   expect(unambiguousJson('{"tools":[], "too\\u006cs":[]}')).toBe(false);
 });
+
+it('accepts Ardent fixed sampling and Magnus structured responses with only local schema references', () => {
+  const messages = [{role:'user',content:'fixture'}];
+  const request = { messages, seed:0, temperature:0, top_p:1, chat_template_kwargs:{ enable_thinking:false } };
+  expect(permittedInput('v1.chat.completions', request)).toBe(true);
+  const structured = (ref: string) => ({ messages, response_format: { type:'json_schema',
+    json_schema:{ name:'structured_output', strict:true, schema:{ type:'object', properties:{ item: { $ref:ref } } } } } });
+  expect(permittedInput('v1.chat.completions', structured('#/$defs/item'))).toBe(true);
+  expect(permittedInput('v1.chat.completions', structured('https://example.com/item'))).toBe(false);
+});
