@@ -1,3 +1,4 @@
+import { permittedTranslation } from '../security/inference-policy.js';
 import { AuthMode, ProviderKind } from '../generated/prisma/client.js';
 import { prisma } from '../storage/client.js';
 import { decryptText, encryptText } from '../security/crypto.js';
@@ -806,7 +807,9 @@ async function runCodexRequest(route: RouteRequest, provider: ProviderRuntime, b
     };
   }
 
-  const body = JSON.stringify(buildResponsesBody(route));
+  const payload = buildResponsesBody(route);
+  if (!permittedTranslation(route, payload, 'responses')) return { response: Response.json({ error: 'Restricted provider payload' }, { status: 403 }) };
+  const body = JSON.stringify(payload);
   const response = await providerFetch(buildCodexUrl(provider.baseUrl), {
     method: 'POST',
     headers: copyRequestHeaders(route, provider, bundle),

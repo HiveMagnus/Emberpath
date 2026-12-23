@@ -967,11 +967,26 @@ the key does not use `tracePrivacy: "metadata-only"`. OpenAI error bodies are
 passed through unchanged; Jev errors arrive as an OpenAI-style `error` object
 with the upstream body under `error.details`.
 
+## Restricted inference
+
+Set client metadata `restrictedInference` to true and configure both
+`allowedProviders` and `allowedModels`. Include the resolved model as well as
+any alias. Missing lists deny access. For example, a local worker could use
+`{"restrictedInference":true,"allowedProviders":["local-model"],"allowedModels":["standard","local-text"],"tracePrivacy":"metadata-only"}`.
+
+This mode permits model listing and a strict text subset of chat, Responses
+and completions with local function tools. It rejects remote media, hosted
+tools, MCP, opaque fields, query parameters, compressed bodies and duplicate
+keys. It skips the shared response cache. Use a separate authorized key for
+the explicit Decisions API. Existing keys retain their inference permissions
+until restricted. Restrict network access separately on execution workers.
+
 ## Shadow decision model
 
 Jev is a **decision model**, not a chat model. Do not configure it as an
 upstream chat alias. When `HIVE_TYPESAFE_AI_KEY` or `HIVE_ROUTER_OPENROUTER_KEY`
-is set and `HIVE_ROUTER_DECISION_MODE=shadow`, Emberpath sends the prompt
+is set, `HIVE_ROUTER_DECISION_MODE=shadow` and client key metadata explicitly
+sets `allowShadowDecision` to true, Emberpath can send the prompt
 fields of each text chat, completion and Responses request to TypeSafe
 (`https://api.typesafe.ai/v1/systemone`). If that call fails, it tries the
 OpenRouter decisions API once. The result goes into a `jev-decision` trace
@@ -980,11 +995,14 @@ observation: a profile (`standard`, `coding`, `hard`, `internet_data`,
 
 Shadow mode never rewrites, reroutes or blocks requests. Multimodal requests
 and inputs larger than 24,000 bytes are skipped. So are the requests of a client
-key that has an `allowedProviders` list or `tracePrivacy: "metadata-only"`: such
+key with restricted inference, an `allowedModels` or `allowedProviders` list, or `tracePrivacy: "metadata-only"`: such
 a key's prompts go only to the providers it is allowed, and the trace records
 the observation as skipped with reason `key_restricted`. Errors and timeouts are
 recorded as unavailable, never as safe. Shadow calls add latency and provider
 cost, and that cost does not count toward client quotas.
+
+Admin previews compare both routes locally. Neither previews nor admin test
+runs use shadow classification. Existing keys default to no classification.
 
 Offline and live evaluation tools:
 

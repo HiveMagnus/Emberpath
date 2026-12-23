@@ -1,3 +1,4 @@
+import { permittedInput } from '../security/inference-policy.js';
 import { ProviderKind } from '../generated/prisma/client.js';
 import { prettyJson } from '../utils/json.js';
 import { shouldForwardClientHeader } from '../security/headers.js';
@@ -86,8 +87,11 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
   }
 
   async execute(route: RouteRequest, provider: ProviderRuntime): Promise<ProviderExecution> {
+    if (route.restrictedInference && !permittedInput(route.endpointKind, route.requestBodyJson))
+      return { response: Response.json({ error: 'Restricted provider payload' }, { status: 403 }) };
     const body = route.method === 'GET' || route.method === 'HEAD'
       ? undefined
+      : route.restrictedInference ? Buffer.from(JSON.stringify(route.requestBodyJson))
       : route.bodyBuffer
         ? Buffer.from(route.bodyBuffer)
         : undefined;

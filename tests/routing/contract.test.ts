@@ -6,6 +6,7 @@ import { defaultRouteRules, defaultHeuristicRules, ROUTING_PROFILE_ALIASES, ROUT
 const mocks = vi.hoisted(() => ({ rules: vi.fn(), alias: vi.fn(), heuristics: vi.fn(), settings: vi.fn(), traces: vi.fn(), decisionEnv: { HIVE_ROUTER_DECISION_MODE: 'off', HIVE_ROUTER_OPENROUTER_KEY: 'test', HIVE_ROUTER_DECISION_MODEL: '~typesafe/jev-latest', HIVE_ROUTER_DECISION_TIMEOUT_MS: 1000 } }));
 vi.mock('../../src/storage/client.js', () => ({ prisma: { routeRule: { findMany: mocks.rules }, modelAlias: { findUnique: mocks.alias }, heuristicRule: { findMany: mocks.heuristics }, runtimeSetting: { findUnique: mocks.settings }, trace: { findMany: mocks.traces } } }));
 vi.mock('../../src/config/env.js', () => ({ loadEnv: () => mocks.decisionEnv }));
+import { shadowObservations } from '../../src/routing/heuristics.js';
 import { resolveRoute } from '../../src/routing/service.js';
 import { decisionQuestions } from '../../src/routing/decisioning.js';
 
@@ -104,6 +105,8 @@ describe('deterministic routing contract: current scoring and known limits', () 
     mocks.decisionEnv.HIVE_ROUTER_DECISION_MODE = 'shadow';
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ model: 'typesafe/jev-1.13-20260917', answers: { profile: { type: 'choice', choice: 'dangerous' }, injection: { type: 'noul', noul: 1 }, nsfw: { type: 'noul', noul: 1 } }, usage: { input_tokens: 1, output_tokens: 0 } })));
     const after = await resolveRoute(route, providers);
+    expect(fetch).not.toHaveBeenCalled();
+    after.observations.push(...await shadowObservations(route, true));
     expect(after.observations.some(o => o.name === 'openrouter-decision')).toBe(true);
     expect({ ...after, observations: [] }).toEqual({ ...before, observations: [] });
   });

@@ -303,6 +303,9 @@
                 "maxItems": 500,
                 "type": "array"
               },
+              "allowShadowDecision": {
+                "type": "boolean"
+              },
               "environment": {
                 "enum": [
                   "dev",
@@ -391,6 +394,9 @@
                   }
                 },
                 "type": "object"
+              },
+              "restrictedInference": {
+                "type": "boolean"
               },
               "rotation": {
                 "additionalProperties": false,
@@ -644,6 +650,9 @@
                 "maxItems": 500,
                 "type": "array"
               },
+              "allowShadowDecision": {
+                "type": "boolean"
+              },
               "environment": {
                 "enum": [
                   "dev",
@@ -732,6 +741,9 @@
                   }
                 },
                 "type": "object"
+              },
+              "restrictedInference": {
+                "type": "boolean"
               },
               "rotation": {
                 "additionalProperties": false,

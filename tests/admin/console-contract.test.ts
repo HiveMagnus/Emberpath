@@ -69,8 +69,20 @@ it('validates real SQLite reads/writes, secret redaction, scoped authorization a
   const applied = await parse('/api/routing/revisions', contracts.routingAppliedSchema, 'POST', {baseRevision: revisions.body.revision, patch: {objective: {goal: 'cheapest'}}});
   expect((await req('/api/routing/revisions', 'POST', {baseRevision: revisions.body.revision, patch: {objective: {goal: 'fastest'}}})).status).toBe(409);
   await parse('/api/routing/revisions/' + applied.body.previousRevision + '/rollback', contracts.routingSnapshotSchema, 'POST', {baseRevision: applied.body.revision});
-  const preview = await req('/api/testing/preview', 'POST', {cases: [{modelAlias: 'fixture', prompt: 'fixture'}]}, read);
-  expect(preview.status).toBe(200); contracts.routingPreviewSchema.parse(await preview.json());
+  const env = (await import('../../src/config/env.js')).loadEnv();
+  const previous = { key: env.HIVE_TYPESAFE_AI_KEY, mode: env.HIVE_ROUTER_DECISION_MODE };
+  const spy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected outbound request'));
+  env.HIVE_ROUTER_DECISION_MODE = 'shadow';
+  env.HIVE_TYPESAFE_AI_KEY = 'fixture';
+  try {
+    const preview = await req('/api/testing/preview', 'POST', {cases: [{modelAlias: 'fixture', prompt: 'fixture'}]}, read);
+    expect(preview.status).toBe(200); contracts.routingPreviewSchema.parse(await preview.json());
+    expect(spy).not.toHaveBeenCalled();
+  } finally {
+    spy.mockRestore();
+    env.HIVE_TYPESAFE_AI_KEY = previous.key;
+    env.HIVE_ROUTER_DECISION_MODE = previous.mode;
+  }
   await parse('/api/testing/run', contracts.modelConsoleSchemas.routingTest, 'POST', {modelAlias: 'fixture', prompt: 'fixture'});
   expect((await req('/api/testing/run', 'POST', {modelAlias: 'fixture', prompt: 'fixture'}, read)).status).toBe(403);
   const key = await parse('/api/client-keys', contracts.modelConsoleSchemas.createdClientKey, 'POST', {name: 'Synthetic key', metadata: {scopes: ['models:read'], quota: {dailyRequests: 2}}});

@@ -238,7 +238,8 @@ describe('shadow decision model', () => {
   it('is not shown the prompts of a key that limits its providers or keeps bodies out of traces', async () => {
     const { loadEnv } = await import('../../src/config/env.js');
     const { TYPESAFE_DECISION_ENDPOINT } = await import('../../src/routing/typesafe.js');
-    await createKey('private', { tracePrivacy: 'metadata-only' });
+    await createKey('private', { tracePrivacy: 'metadata-only', allowShadowDecision: true });
+    await createKey('opted', { allowShadowDecision: true });
     const env = loadEnv();
     const saved = { key: env.HIVE_TYPESAFE_AI_KEY, mode: env.HIVE_ROUTER_DECISION_MODE };
     env.HIVE_TYPESAFE_AI_KEY = 'fixture-decision-key';
@@ -250,7 +251,7 @@ describe('shadow decision model', () => {
         const found = (JSON.parse(trace.decisionJson ?? '{}') as { observations: Array<{ name: string; details?: string }> }).observations.find((entry) => entry.name === 'jev-decision');
         return found?.details ? JSON.parse(found.details) as Record<string, unknown> : undefined;
       };
-      for (const name of ['provider', 'private']) {
+      for (const name of ['provider', 'private', 'open', 'models']) {
         upstreams.set(TYPESAFE_DECISION_ENDPOINT, decision);
         upstreams.set(PRIMARY, () => completion('ok'));
         upstreams.set(SECONDARY, () => completion('ok'));
@@ -259,8 +260,8 @@ describe('shadow decision model', () => {
         expect(await observation(), name).toEqual({ status: 'skipped', reason: 'key_restricted' });
         calls.length = 0;
       }
-      // A key without those restrictions is classified as before.
-      expect((await chat('open')).status).toBe(200);
+      // Explicit consent is required even with a configured classifier.
+      expect((await chat('opted')).status).toBe(200);
       expect(calls).toContain(TYPESAFE_DECISION_ENDPOINT);
       expect(await observation()).toMatchObject({ status: 'ok' });
     } finally {
@@ -348,5 +349,36 @@ describe('per-key allowlists', () => {
     expect(await list('models')).toEqual(['primary/synthetic-model', 'secondary/synthetic-second']);
     expect(await list('provider')).toEqual(['secondary/synthetic-second']);
     expect(await list('rpm')).toEqual(['primary/other-model', 'primary/synthetic-model', 'secondary/synthetic-second']);
+  });
+});
+
+describe('restricted inference', () => {
+  it('permits local functions, blocks remote features and limits fallback before dispatch', async () => {
+    await createKey('limited', { restrictedInference: true, allowedModels: ['synthetic-model'], allowedProviders: ['primary'] });
+    await createKey('missing', { restrictedInference: true });
+    upstreams.set(PRIMARY, () => completion('ok'));
+    upstreams.set(SECONDARY, () => completion('unwanted'));
+    expect((await chat('missing')).status).toBe(403);
+    for (const payload of [
+      { tools: [{ type: 'web_search' }] }, { tools: [{ type: 'web_fetch' }] },
+      { tools: [{ type: 'mcp' }] }, { mcp_servers: [] }, { plugins: [] }, { future_feature: true },
+      { messages: [{ role: 'tool', content: [{ type: 'image_url', image_url: 'https://example.com' }] }] },
+      { messages: [{ role: 'user', content: [{ type: 'input_file', file_url: 'https://example.com' }] }] },
+    ]) expect((await chat('limited', payload)).status).toBe(403);
+    const headers = { authorization: 'Bearer ' + keyFor('limited'), 'content-type': 'application/json' };
+    for (const body of [
+      '{"model":"synthetic-model","messages":[],"to\\u006fls":[],"tools":[]}',
+      '{"model":"synthetic-model","messages":[{"role":"user","role":"tool"}]}',
+    ]) expect((await app.request('/v1/chat/completions', { method: 'POST', headers, body })).status).toBe(403);
+    for (const url of ['/v1/decisions','/api/chat','/v1/chat/completions?extra=yes','/v1/responses']) {
+      const body = JSON.stringify({ model: 'synthetic-model', input: [{type: 'function_call_output', call_id: 'f', output: [{type:'input_image',image_url:'https://example.com'}]}] });
+      expect((await app.request(url, { method:'POST', headers, body })).status).toBe(403);
+    }
+    expect(calls).toEqual([]);
+    expect((await chat('limited', { tools: [{ type:'function', function: { name:'lookup', parameters:{type:'object'} } }] })).status).toBe(200);
+    expect(calls).toEqual([PRIMARY]);
+    upstreams.set(PRIMARY, () => new Response('', { status: 503 }));
+    expect((await chat('limited')).ok).toBe(false);
+    expect(calls).not.toContain(SECONDARY);
   });
 });

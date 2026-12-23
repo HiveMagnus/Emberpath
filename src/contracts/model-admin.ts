@@ -331,6 +331,8 @@ export const routingObjectiveSchema = z.object({
 }).strict();
 
 export const clientKeyMetadataSchema = z.object({
+  allowShadowDecision: z.boolean().optional(),
+  restrictedInference: z.boolean().optional(),
   tracePrivacy: z.enum(['full', 'metadata-only']).optional(),
   owner: z.string().min(1).optional(),
   purpose: z.string().min(1).optional(),
