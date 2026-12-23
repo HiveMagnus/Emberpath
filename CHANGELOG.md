@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Security
+
+- Update Hono to 4.13.28 so HEAD requests cancel discarded streaming provider
+  responses (GHSA-mw99-gmf7-9h45).
+
 ## [2.17.0] - 2026-12-22
 
 ### Changed

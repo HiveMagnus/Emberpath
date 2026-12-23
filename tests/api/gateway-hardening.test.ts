@@ -97,6 +97,22 @@ describe('routing denials', () => {
   });
 });
 
+describe('stream cancellation', () => {
+  it('cancels a streaming provider response discarded by HEAD', async () => {
+    const cancel = vi.fn();
+    upstreams.set(OLLAMA_TAGS, () => new Response(new ReadableStream({ cancel }), {
+      headers: { 'content-type': 'text/event-stream' },
+    }));
+    const response = await app.request('/api/tags', {
+      method: 'HEAD', headers: { authorization: `Bearer ${clientKey}` },
+    });
+    expect(response.status).toBe(200);
+    expect(response.body).toBeNull();
+    expect(calls).toEqual([OLLAMA_TAGS]);
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+});
+
 describe('provider wait queue', () => {
   it('sends a request past a provider whose queue is full to the next candidate', async () => {
     const env = loadEnv();
