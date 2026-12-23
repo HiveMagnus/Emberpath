@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## [2.18.0] - 2026-12-23
+
+### Added
+
+- Use `restrictedInference` to require model and provider allowlists and
+  limit calls to text and local function tools.
+- Routing previews stay local. Shadow classification requires explicit
+  `allowShadowDecision` consent after routing. Existing keys default to no
+  classification. The explicit Decisions endpoint remains separate.
+
 ### Security
 
 - Update Hono to 4.13.28 so HEAD requests cancel discarded streaming provider
