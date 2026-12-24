@@ -89,6 +89,29 @@ it('validates real SQLite reads/writes, secret redaction, scoped authorization a
   expect(key.response.headers.get('cache-control')).toBe('no-store');
   const keyId = key.body.data.id, originalKey = key.body.data.apiKey;
   await parse('/api/client-keys/' + keyId, contracts.modelConsoleSchemas.clientKey, 'PUT', {enabled: false});
+  const path = '/api/client-keys/' + keyId;
+  const managed = {actorId:'actor-one', memoryAgentId:'fallback', consumer:'example', host:'fixture', service:'agent', enrolledAt:'2026-01-02', future:{version:1}};
+  const stored = await prisma.clientApiKey.update({where:{id:keyId}, data:{metadataJson:JSON.stringify({...managed, allowedModels:['old']})}});
+  const readKeys = await parse('/api/client-keys', contracts.modelConsoleSchemas.clientKeys);
+  const revision = readKeys.body.data.find(k=>k.id===keyId)?.metadataRevision;
+  expect(revision).toMatch(/^[0-9a-f]{64}$/);
+  const change = {ifMetadataRevision:revision, metadata:{tracePrivacy:'metadata-only',restrictedInference:true,allowedModels:[],allowedProviders:[]}};
+  const edited = await parse(path, contracts.modelConsoleSchemas.clientKey, 'PUT', change);
+  expect(JSON.parse(edited.body.data.metadataJson!)).toEqual({...managed,...change.metadata});
+  expect(edited.body.data.metadataRevision).not.toEqual(revision);
+  expect((await req(path,'PUT',{...change,name:'stale'})).status).toBe(409);
+  for(const field of ['actorId','memoryAgentId','consumer','host','service','enrolledAt','future']){
+    expect((await req(path,'PUT',{metadata:{[field]:'forged'}})).status).toBe(400);
+  }
+  expect((await req(path,'PUT',{metadata:{}},read)).status).toBe(403);
+  const row=await prisma.clientApiKey.findUniqueOrThrow({where:{id:keyId}});
+  expect(row.keyHash).toBe(stored.keyHash);
+  expect(row.name).toBe(stored.name);
+  expect(JSON.parse(row.metadataJson!)).toEqual({...managed,...change.metadata});
+  await prisma.clientApiKey.update({where:{id:keyId},data:{metadataJson:'bad json'}});
+  expect((await req(path,'PUT',{metadata:{}})).status).toBe(409);
+  expect((await prisma.clientApiKey.findUniqueOrThrow({where:{id:keyId}})).metadataJson).toBe('bad json');
+  await prisma.clientApiKey.update({where:{id:keyId},data:{metadataJson:row.metadataJson}});
   const rotated = await parse('/api/client-keys/' + keyId + '/rotate', contracts.modelConsoleSchemas.rotatedClientKey, 'POST');
   expect(rotated.response.headers.get('cache-control')).toBe('no-store'); expect(rotated.body.data.apiKey).not.toBe(originalKey);
   const list = await parse('/api/client-keys', contracts.modelConsoleSchemas.clientKeys);
