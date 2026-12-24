@@ -374,6 +374,8 @@ export const clientKeySchema = z.object({
 }).strict();
 
 export const clientKeyUpdateSchema = z.object({
+  /** Compare with the last read before replacing the editable policy. */
+  ifMetadataRevision: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   name: z.string().min(2).optional(),
   enabled: z.boolean().optional(),
   metadata: clientKeyMetadataSchema.optional(),
@@ -411,7 +413,7 @@ export const routeRuleReadSchema = z.object({id: z.string(), name: z.string(), k
 export const heuristicReadSchema = z.object({id: z.string(), name: z.string(), category: z.string(), pattern: z.string(),
   score: z.number(), enabled: z.boolean(), actionJson: z.string(), ...timestamps});
 export const clientKeyReadSchema = z.object({id: z.string(), name: z.string(), keyPrefix: z.string(), enabled: z.boolean(),
-  metadataJson: nullableText, lastUsedAt: timestamp.nullable(), expiresAt: timestamp.nullable(), ...timestamps});
+  metadataRevision: z.string().optional(), metadataJson: nullableText, lastUsedAt: timestamp.nullable(), expiresAt: timestamp.nullable(), ...timestamps});
 // Creation deliberately returns fewer fields than rotation; both reveal a key once.
 export const clientKeyCreatedSchema = z.object({id: z.string(), name: z.string(), keyPrefix: z.string(), apiKey: z.string()});
 export const clientKeyRotatedSchema = clientKeyReadSchema.extend({apiKey: z.string()});

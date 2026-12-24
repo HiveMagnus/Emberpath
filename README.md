@@ -9,7 +9,7 @@ Emberpath lets application teams route OpenAI-compatible requests across model p
 ```sh
 docker run -d --name emberpath --network oathweave \
   -p 127.0.0.1:4020:4020 -p 127.0.0.1:9443:9443 -v emberpath-data:/data \
-  -v "$PWD/tls:/config/tls:ro" --env-file emberpath.env ghcr.io/hivemagnus/emberpath:2.18.0
+  -v "$PWD/tls:/config/tls:ro" --env-file emberpath.env ghcr.io/hivemagnus/emberpath:2.18.1
 ```
 
 **In Hive 4.** Emberpath runs on each Agent server. Oathweave on Ops handles browser sign-in.
@@ -36,7 +36,7 @@ Emberpath is managed through the admin API ([OpenAPI document](docs/openapi.json
 
 Emberpath 2.x ships only as a container image, `ghcr.io/hivemagnus/emberpath`, for
 `linux/amd64` and `linux/arm64`. Each release is tagged with its exact version (for example
-`2.18.0`; there is no `latest` tag), and its
+`2.18.1`; there is no `latest` tag), and its
 [GitHub release](https://github.com/HiveMagnus/Emberpath/releases) records the image digest.
 
 **With the Hive suite.** Emberpath is normally installed by `hive.sh`, the
@@ -81,10 +81,10 @@ NODE_EXTRA_CA_CERTS=/config/tls/server.crt
 EOF
 
 docker run --rm --network oathweave -v emberpath-data:/data -v "$PWD/tls:/config/tls:ro" \
-  --env-file emberpath.env ghcr.io/hivemagnus/emberpath:2.18.0 check
+  --env-file emberpath.env ghcr.io/hivemagnus/emberpath:2.18.1 check
 docker run -d --name emberpath --network oathweave \
   -p 127.0.0.1:4020:4020 -p 127.0.0.1:9443:9443 -v emberpath-data:/data \
-  -v "$PWD/tls:/config/tls:ro" --env-file emberpath.env ghcr.io/hivemagnus/emberpath:2.18.0
+  -v "$PWD/tls:/config/tls:ro" --env-file emberpath.env ghcr.io/hivemagnus/emberpath:2.18.1
 
 # Once it reports healthy
 curl --cacert tls/server.crt https://localhost:4020/health
@@ -798,6 +798,11 @@ and `input`, answered with `{model, answers[], usage}` in question order. It is
 not streamed. It works like `/v1/chat/completions`: client key auth with the
 `inference:write` scope, aliases, routing rules, provider priority, failover,
 traces (with `actorId` and the `metadata-only` privacy mode), quotas and usage.
+
+When updating a client key, send its editable policy fields in `metadata`. Emberpath retains
+server-managed attribution and enrollment fields. Pass the returned `metadataRevision` as
+`ifMetadataRevision` to detect concurrent edits. On HTTP 409, refresh the key before editing
+again. The API rejects attempts to assign an actor identity through a policy edit.
 
 This is unrelated to the [shadow decision model](#shadow-decision-model) and
 its `HIVE_ROUTER_DECISION_*` settings, which classify chat traffic for trace

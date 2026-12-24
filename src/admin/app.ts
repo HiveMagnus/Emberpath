@@ -1,5 +1,5 @@
 import { SERVICE_CAPABILITIES } from '../status/capabilities.js';
-import {providerWriteErrorCodes, routingTestRequestSchema, codexOAuthCheckSchema, routingPreviewRequestSchema, routingApplyRequestSchema, routingRollbackRequestSchema, traceListDefaultLimit, traceListExecutionQueryKeys, traceListQueryKeys, traceListQuerySchema} from '../contracts/model-admin.js';
+import {clientKeyMetadataSchema, providerWriteErrorCodes, routingTestRequestSchema, codexOAuthCheckSchema, routingPreviewRequestSchema, routingApplyRequestSchema, routingRollbackRequestSchema, traceListDefaultLimit, traceListExecutionQueryKeys, traceListQueryKeys, traceListQuerySchema} from '../contracts/model-admin.js';
 import { deriveTraceAttempts, traceExecution } from '../telemetry/trace-attempts.js';
 import { parseExecutionRef, formatExecutionRef } from '@hivemagnus/hive-common/execution';
 import { packageRoot as releasePackageRoot } from '../config/paths.js';
@@ -630,9 +630,24 @@ function buildSessionUser(user: AdminUser, roles: string[] = [], permissions: st
   };
 }
 
-function sanitizeClientApiKey(key: ClientApiKey): Omit<ClientApiKey, 'keyHash'> {
+function keyMetadataRevision(key: ClientApiKey): string {
+  return digestText(JSON.stringify([key.id, key.metadataJson]));
+}
+
+// Metadata created during enrollment may contain identity and audit fields outside
+// the public write schema. Keep those values exclusively under server control.
+function managedKeyMetadata(raw: string | null): Record<string, unknown> {
+  if (raw === null) return {};
+  const stored: unknown = safeJsonParse(raw, null);
+  if (!stored || typeof stored !== 'object' || Array.isArray(stored)) {
+    throw new HTTPException(409, { message: 'Stored key metadata needs repair before editing policy' });
+  }
+  return Object.fromEntries(Object.entries(stored).filter(([field]) => !Object.hasOwn(clientKeyMetadataSchema.shape, field)));
+}
+
+function sanitizeClientApiKey(key: ClientApiKey): Omit<ClientApiKey, 'keyHash'> & { metadataRevision: string } {
   const { keyHash: _keyHash, ...safeKey } = key;
-  return safeKey;
+  return { ...safeKey, metadataRevision: keyMetadataRevision(key) };
 }
 
 function normalizeLoginUsername(username: string): string {
@@ -2545,13 +2560,23 @@ export function createAdminApp(dependencies: AdminAppDependencies = {}): Hono<{ 
     const id = getParamId(context);
     const body = clientKeyUpdateSchema.parse(await context.req.json());
 
+    const current = await prisma.clientApiKey.findUnique({ where: { id } });
+    if (!current) throw new HTTPException(404, { message: 'Client key not found' });
+    const conflict = () => new HTTPException(409, { message: 'Key metadata changed. Refresh the key and try again.' });
+    if (body.ifMetadataRevision !== undefined && body.ifMetadataRevision !== keyMetadataRevision(current)) throw conflict();
+    const compare = body.metadata !== undefined || body.ifMetadataRevision !== undefined;
     const updated = await prisma.clientApiKey.update({
-      where: { id },
+      where: { id, ...(compare ? { metadataJson: current.metadataJson } : {}) },
       data: {
         ...(body.name !== undefined ? { name: body.name } : {}),
         ...(body.enabled !== undefined ? { enabled: body.enabled } : {}),
-        ...(body.metadata !== undefined ? { metadataJson: JSON.stringify(body.metadata) } : {}),
+        ...(body.metadata !== undefined ? {
+          metadataJson: JSON.stringify({ ...managedKeyMetadata(current.metadataJson), ...body.metadata }),
+        } : {}),
       },
+    }).catch((error: unknown) => {
+      if (compare && error instanceof Error && 'code' in error && error.code === 'P2025') throw conflict();
+      throw error;
     });
 
     await recordAuditEvent({

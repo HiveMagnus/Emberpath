@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## [2.18.1] - 2026-12-24
+
+### Fixed
+
+- Policy edits preserve server-managed client key attribution and enrollment data. Editors can submit the returned metadata revision to reject stale writes.
+
 ## [2.18.0] - 2026-12-23
 
 ### Added
